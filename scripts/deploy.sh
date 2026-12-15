@@ -3,8 +3,9 @@
 # here so that tests/deploy_rules_test.sh can run them.
 #
 #   deploy.sh allowed        fail unless this run is a push to main
-#   deploy.sh deploy <dir>   deploy the app checked out in <dir>; writes
-#                            commit=<commit> to $GITHUB_OUTPUT
+#   deploy.sh deploy <dir>   check the fly.toml of the app checked out in <dir>
+#                            strictly, then deploy it; writes commit=<commit>
+#                            to $GITHUB_OUTPUT
 #   deploy.sh verify         wait until the running app reports $COMMIT
 #
 # GitHub sets GITHUB_EVENT_NAME, GITHUB_REF and GITHUB_OUTPUT. In a called
@@ -35,6 +36,12 @@ deploy() {
 	# this value, it does not work out its own.
 	commit="$(git rev-parse --short HEAD)"
 	echo "commit=$commit" >>"$GITHUB_OUTPUT"
+
+	# Without --strict, fly drops keys it does not know and deploys without
+	# them, so a misspelt health check is simply not there. This is here and
+	# not in checks.yml because fly refuses to run it without a token.
+	fly config validate --strict --config fly.toml --app "$APP_NAME" ||
+		fail "nothing was deployed: 'fly config validate --strict' did not accept fly.toml. Correct what it lists above and push again. If it lists nothing, the token may have expired. In an exceptional case the owner can deploy by hand with 'make deploy'."
 
 	# No --yes: fly asks before it replaces a machine that has a volume when
 	# fly.toml has lost its [mounts], and stopping there keeps the app's data

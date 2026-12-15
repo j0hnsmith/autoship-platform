@@ -3,7 +3,7 @@
 # out of .github/workflows/deploy.yml and runs them as they stand, in a folder
 # laid out like the runner's, with stand-ins for fly and the network:
 #
-#   fly   a script that records how it was called
+#   fly   a script that records how it was called, one file per command
 #   curl  the real curl, sent to a small local server instead of fly.dev
 #
 # Needs bash, git, curl and python3. Prints DEPLOY-RULES-OK when all rules hold.
@@ -49,8 +49,13 @@ commit="$(git -C "$work/app" rev-parse --short HEAD)"
 
 cat >"$work/bin/fly" <<'EOF'
 #!/usr/bin/env bash
-{ pwd -P; printf '%s\n' "$@"; } >"$WORK/fly-call"
-exit "$(cat "$WORK/fly-exit")"
+case "$1" in
+config) call=fly-config ;;
+*) call=fly-call ;;
+esac
+{ pwd -P; printf '%s\n' "$@"; } >"$WORK/$call"
+if [[ "$call" == fly-call && ! -e "$WORK/fly-config" ]]; then : >"$WORK/fly-unchecked"; fi
+exit "$(cat "$WORK/$call-exit")"
 EOF
 
 # Only the address changes, so curl's own handling of errors is what is tested.
@@ -140,13 +145,16 @@ says() { grep -qF -- "$1" "$work/log"; }
 
 check "a push to main is allowed" step allowed
 
+forget() { rm -f "$work/fly-call" "$work/fly-config" "$work/fly-unchecked"; }
+no_fly() { [[ ! -e "$work/fly-call" && ! -e "$work/fly-config" ]]; }
 refused() {
-	rm -f "$work/fly-call"
+	forget
 	! step allowed "$@" && says "refusing to deploy" && says "make deploy" &&
 		! step deploy APP_NAME=demo-app FLY_API_TOKEN=stand-in "$@" && says "refusing to deploy" &&
-		[[ ! -e "$work/fly-call" ]]
+		no_fly
 }
-echo 0 >"$work/fly-exit"
+echo 0 >"$work/fly-call-exit"
+echo 0 >"$work/fly-config-exit"
 check "another branch is refused" refused GITHUB_REF=refs/heads/feature
 check "a branch whose name ends in main is refused" refused GITHUB_REF=refs/heads/not/main
 check "a tag is refused" refused GITHUB_REF=refs/tags/v1
@@ -161,6 +169,7 @@ deploy() { step deploy APP_NAME=demo-app FLY_API_TOKEN="${token-stand-in}"; }
 has_arg() { grep -qxF -- "$1" "$work/fly-call"; }
 no_yes() { ! grep -qxE -- '-y|--yes|--auto-confirm' "$work/fly-call"; }
 
+forget
 check "the deploy step runs" deploy
 check "fly is asked to deploy" has_arg deploy
 check "fly deploy runs in the app's folder" has_arg "$(cd "$work/app" && pwd -P)"
@@ -170,10 +179,26 @@ check "fly deploy gets the commit" has_arg "GIT_COMMIT=$commit"
 check "fly deploy is not told to say yes to questions" no_yes
 check "the commit is handed to the next step" grep -qxF "commit=$commit" "$work/output"
 
-rm -f "$work/fly-call"
-empty_token() { ! token='' deploy && says "FLY_API_TOKEN is empty" && [[ ! -e "$work/fly-call" ]]; }
+strict_call() {
+	printf '%s\n' "$(cd "$work/app" && pwd -P)" config validate --strict --config fly.toml --app demo-app |
+		diff - "$work/fly-config" >>"$work/log" 2>&1
+}
+check "fly.toml is checked strictly, in the app's folder" strict_call
+check "the strict check runs before fly deploy" test ! -e "$work/fly-unchecked"
+
+forget
+echo 1 >"$work/fly-config-exit"
+failed_strict() {
+	! deploy && says "nothing was deployed" && says "did not accept fly.toml" &&
+		[[ -e "$work/fly-config" && ! -e "$work/fly-call" ]]
+}
+check "a failed strict check stops the deploy with a message" failed_strict
+echo 0 >"$work/fly-config-exit"
+
+forget
+empty_token() { ! token='' deploy && says "FLY_API_TOKEN is empty" && no_fly; }
 check "an empty token is refused with a message" empty_token
-echo 1 >"$work/fly-exit"
+echo 1 >"$work/fly-call-exit"
 failed_deploy() { ! deploy && says "fly deploy failed"; }
 check "a failed fly deploy fails the step" failed_deploy
 
@@ -211,6 +236,22 @@ check "no answer fails after the limit" no_answer
 has_line() { grep -qE "^ +$1\$" "$workflow"; }
 token_once() { [[ "$(grep -c 'secrets\.' "$workflow")" == 1 ]]; }
 check "the token is read in one place only" token_once
+# job <name>: that job's lines in deploy.yml.
+job() { sed -n '/^jobs:$/,$p' "$workflow" | awk -v want="  $1:" '/^  [a-z_-]+:$/ { on = ($0 == want) } on'; }
+# Each job says itself what it may do, and that is only to read the repo.
+only_reads() {
+	[[ "$(job "$1" | awk '/^    [a-z]/ { on = ($0 == "    permissions:"); next } on && /^      [a-z]/')" == "      contents: read" ]]
+}
+check "the checks job may only read" only_reads checks
+check "the deploy job may only read" only_reads deploy
+# Besides the step that asks GitHub for this workflow's version, the deploy job
+# runs only this repo's scripts and the pinned checkout.
+no_app_code() {
+	[[ "$(job deploy | grep -E '^ +(- )?(run|uses|working-directory):' |
+		grep -vE 'run: platform/scripts/(deploy|install-flyctl)\.sh( |$)|uses: actions/checkout@')" == "        run: |" ]] &&
+		job deploy | grep -A1 'run: |$' | grep -q '^ *jq -r '
+}
+check "the deploy job runs none of the app's code" no_app_code
 check "the commit checked is the one the deploy step stamped" has_line 'COMMIT: \$\{\{ steps\.deploy\.outputs\.commit \}\}'
 check "a running deploy is not cancelled by a newer one" has_line 'cancel-in-progress: false'
 

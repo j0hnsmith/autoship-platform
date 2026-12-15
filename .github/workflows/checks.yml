@@ -24,6 +24,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     outputs:
       name: ${{ steps.config.outputs.name }}
     steps:
