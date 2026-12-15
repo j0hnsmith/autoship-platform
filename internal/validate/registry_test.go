@@ -2,8 +2,10 @@ package validate
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Each case changes one thing in testdata/registry/full.yaml, which is valid.
@@ -20,7 +22,7 @@ func TestRegistryRefuses(t *testing.T) {
 		{"a token beside the IDs", "    fly_org: some-org\n", "    fly_org: some-org\n    fly_token: abc\n",
 			"7: namespaces.personal.fly_token: " + extraKeys + "apps, cloudflare, fly_org, github"},
 		{"a key in an app", "        fly_app: shop\n", "        fly_app: shop\n        secret_key: abc\n",
-			"19: namespaces.personal.apps[shop].secret_key: " + extraKeys + "access, backup_bucket, domain, fly_app, github_repo, name, status"},
+			"19: namespaces.personal.apps[shop].secret_key: " + extraKeys + "access, backup_bucket, backup_max_age, domain, fly_app, github_repo, name, status"},
 		{"a key in cloudflare", "      zones: []\n", "      zones: []\n      api_token: abc\n",
 			"41: namespaces.batterysense.cloudflare.api_token: " + extraKeys + "access_team_domain, account_id, zones"},
 		{"another namespace", "  batterysense:\n", "  other: {}\n  batterysense:\n",
@@ -71,6 +73,18 @@ func TestRegistryRefuses(t *testing.T) {
 			"28: namespaces.personal.apps[old-site].backup_bucket: the same backup bucket is already used by namespaces.personal.apps[shop].backup_bucket (line 19)"},
 		{"shared Fly org", "fly_org: company-org", "fly_org: some-org",
 			"36: namespaces.batterysense.fly_org: the same Fly org is already used by namespaces.personal.fly_org (line 6)"},
+		{"age limit in days", "fly_app: shop\n", "fly_app: shop\n        backup_max_age: 2d\n",
+			"19: namespaces.personal.apps[shop].backup_max_age: is not valid; want a duration above zero, such as 48h, or leave it out for no limit"},
+		{"age limit of zero", "fly_app: shop\n", "fly_app: shop\n        backup_max_age: 0h\n",
+			"19: namespaces.personal.apps[shop].backup_max_age: is not valid; want a duration above zero, such as 48h, or leave it out for no limit"},
+		{"negative age limit", "fly_app: shop\n", "fly_app: shop\n        backup_max_age: -48h\n",
+			"19: namespaces.personal.apps[shop].backup_max_age: is not valid; want a duration above zero, such as 48h, or leave it out for no limit"},
+		{"age limit without a unit", "fly_app: shop\n", "fly_app: shop\n        backup_max_age: 48\n",
+			"19: namespaces.personal.apps[shop].backup_max_age: must be text, not a number; want a duration above zero, such as 48h, or leave it out for no limit"},
+		{"age limit left empty", "fly_app: shop\n", "fly_app: shop\n        backup_max_age: \n",
+			"19: namespaces.personal.apps[shop].backup_max_age: must be text, not empty; want a duration above zero, such as 48h, or leave it out for no limit"},
+		{"age limit too large", "fly_app: shop\n", "fly_app: shop\n        backup_max_age: 99999999h\n",
+			"19: namespaces.personal.apps[shop].backup_max_age: is not valid; want a duration above zero, such as 48h, or leave it out for no limit"},
 		{"repo of another owner", "name: someone/shop", "name: Some-Company/shop",
 			"16: namespaces.personal.apps[shop].github_repo.name: the repo's owner is not the GitHub owner of namespace personal"},
 	}
@@ -104,5 +118,41 @@ func TestRegistryDoesNotRepeatValues(t *testing.T) {
 		if strings.Contains(strings.Join(r.Errors, "\n"), secret) {
 			t.Errorf("%q replaced: the message repeats the value: %v", old, r.Errors)
 		}
+	}
+}
+
+// What another command in this module reads from the registry.
+func TestRegistryApps(t *testing.T) {
+	full, err := os.ReadFile("../../testdata/registry/full.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Report{}
+	got := registry("r.yaml", []byte(strings.Replace(string(full), "fly_app: shop\n", "fly_app: shop\n        backup_max_age: 36h30m\n", 1)), r)
+	want := []RegistryApp{
+		{Namespace: "personal", Name: "shop", Status: "active", BackupBucket: "shop-backup", BackupMaxAge: 36*time.Hour + 30*time.Minute},
+		{Namespace: "personal", Name: "old-site", Status: "retiring"},
+	}
+	if !reflect.DeepEqual(got, want) || len(r.Errors) > 0 || len(r.Blanks) > 0 {
+		t.Errorf("got %+v, report %+v; want %+v", got, r, want)
+	}
+
+	r = &Report{}
+	blanks := strings.NewReplacer("backup_bucket: shop-backup", "backup_bucket: TODO", "id: 2001", "id: TODO").Replace(string(full))
+	got = registry("r.yaml", []byte(blanks), r)
+	want = []RegistryApp{
+		{Namespace: "personal", Name: "shop", Status: "active", Blanks: []string{"backup_bucket", "github_repo.id"}},
+		{Namespace: "personal", Name: "old-site", Status: "retiring"},
+	}
+	if !reflect.DeepEqual(got, want) || len(r.Errors) > 0 {
+		t.Errorf("got %+v, report %+v; want %+v", got, r, want)
+	}
+	if !got[0].IsBlank("backup_bucket") || got[1].IsBlank("backup_bucket") {
+		t.Error("IsBlank must tell a bucket still to be filled in from an app without one")
+	}
+
+	r = &Report{}
+	if got := registry("r.yaml", []byte(strings.Replace(string(full), "status: active", "status: paused", 1)), r); got != nil || len(r.Errors) == 0 {
+		t.Errorf("a registry with errors returned apps: %+v", got)
 	}
 }

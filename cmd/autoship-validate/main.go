@@ -80,7 +80,7 @@ func runRegistry(args []string, stdout, stderr io.Writer) int {
 		file = flags.Arg(0)
 	}
 
-	r := validate.Registry(file)
+	_, r := validate.Registry(file)
 	for _, b := range r.Blanks {
 		fmt.Fprintln(stdout, "blank: "+b)
 	}

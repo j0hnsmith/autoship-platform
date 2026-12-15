@@ -30,6 +30,10 @@
 #                       Not the old shared litestream-storage bucket: leave TODO
 #                       until the app has its own (docs/decisions.md D12).
 #   access              public or sso
+#
+# An app may also have backup_max_age, such as 48h: the nightly restore check
+# fails when the app's newest backup is older than that. Without it the check
+# only reports the age. Leave it out for an app that can go days without writes.
 
 namespaces:
   personal:

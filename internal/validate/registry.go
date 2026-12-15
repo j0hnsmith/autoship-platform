@@ -2,39 +2,100 @@ package validate
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/j0hnsmith/autoship-platform/schema"
 )
 
 var namespacesSchema = mustSchema(schema.Namespaces, false)
 
-// Registry checks a namespaces registry file and lists its blanks. Blanks are
-// not errors; the caller decides whether they are acceptable.
-func Registry(file string) *Report {
-	r := &Report{}
-	if data := readFile(file, r); data != nil {
-		registry(file, data, r)
-	}
-	return r
+// RegistryApp is one app in the namespaces registry.
+type RegistryApp struct {
+	Namespace string
+	Name      string
+	Status    string // active or retiring
+
+	// BackupBucket is "" when the app has no database, and also when the bucket
+	// is still to be filled in: ask IsBlank("backup_bucket").
+	BackupBucket string
+
+	// BackupMaxAge is how old the newest backup may be; 0 means no limit.
+	BackupMaxAge time.Duration
+
+	// Blanks are the app's keys still to be filled in, such as fly_app or
+	// github_repo.id, in alphabetical order.
+	Blanks []string
 }
 
-func registry(file string, data []byte, r *Report) {
+// IsBlank says whether a key of the app is still to be filled in.
+func (a RegistryApp) IsBlank(key string) bool { return slices.Contains(a.Blanks, key) }
+
+// Registry checks a namespaces registry file, lists its blanks and returns its
+// apps, in file order within each namespace. Blanks are not errors; the caller
+// decides whether they are acceptable. There are no apps when there are errors.
+func Registry(file string) ([]RegistryApp, *Report) {
+	r := &Report{}
+	data := readFile(file, r)
+	if data == nil {
+		return nil, r
+	}
+	return registry(file, data, r), r
+}
+
+func registry(file string, data []byte, r *Report) []RegistryApp {
 	d := parseYAML(file, data, r)
 	if d == nil {
-		return
+		return nil
 	}
 	namespacesSchema.check(d, r)
 	if len(r.Errors) == 0 {
 		checkRegistry(d, r)
 	}
-	d.blanks(r)
+	for _, path := range d.blanks() {
+		r.Blanks = append(r.Blanks, d.at(path)+": "+d.label(path))
+	}
+	if len(r.Errors) > 0 {
+		return nil
+	}
+	return registryApps(d)
 }
 
-// checkRegistry checks what a JSON Schema cannot: that nothing is listed twice
-// and that each repo belongs to its namespace's GitHub owner.
+// registryApps reads the apps of a registry that has no errors.
+func registryApps(d *document) []RegistryApp {
+	var out []RegistryApp
+	for _, ns := range namespaceNames {
+		apps, _ := lookup(d.root, []string{"namespaces", ns, "apps"}).([]any)
+		for i, v := range apps {
+			m := v.(map[string]any)
+			a := RegistryApp{Namespace: ns, Name: m["name"].(string), Status: m["status"].(string)}
+			if bucket := m["backup_bucket"].(string); bucket != blank {
+				a.BackupBucket = bucket
+			}
+			if age, ok := m["backup_max_age"].(string); ok {
+				a.BackupMaxAge, _ = time.ParseDuration(age) // checked by checkRegistry
+			}
+			prefix := []string{"namespaces", ns, "apps", strconv.Itoa(i)}
+			for _, path := range d.blanks() {
+				if len(path) > len(prefix) && slices.Equal(path[:len(prefix)], prefix) {
+					a.Blanks = append(a.Blanks, strings.Join(path[len(prefix):], "."))
+				}
+			}
+			sort.Strings(a.Blanks)
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+var namespaceNames = []string{"personal", "batterysense"}
+
+// checkRegistry checks what a JSON Schema cannot: that nothing is listed
+// twice, that each repo belongs to its namespace's GitHub owner, and that an age
+// limit is above zero.
 func checkRegistry(d *document, r *Report) {
 	seen := map[string][]string{}
 	unique := func(what string, path ...string) {
@@ -51,7 +112,7 @@ func checkRegistry(d *document, r *Report) {
 		seen[key] = path
 	}
 
-	for _, ns := range []string{"personal", "batterysense"} {
+	for _, ns := range namespaceNames {
 		in := func(path ...string) []string { return append([]string{"namespaces", ns}, path...) }
 		unique("GitHub owner", in("github", "owner")...)
 		unique("GitHub owner ID", in("github", "id")...)
@@ -77,6 +138,13 @@ func checkRegistry(d *document, r *Report) {
 			unique("backup bucket", in("apps", n, "backup_bucket")...)
 			unique("domain", in("apps", n, "domain")...)
 
+			age := in("apps", n, "backup_max_age")
+			if s, ok := lookup(d.root, age).(string); ok {
+				if limit, err := time.ParseDuration(s); err != nil || limit <= 0 {
+					r.errorf("%s: %s: is not valid; want a duration above zero, such as 48h, or leave it out for no limit", d.at(age), d.label(age))
+				}
+			}
+
 			path := in("apps", n, "github_repo", "name")
 			repo, _ := lookup(d.root, path).(string)
 			if repo == blank || owner == blank {
@@ -89,8 +157,8 @@ func checkRegistry(d *document, r *Report) {
 	}
 }
 
-// blanks lists every value that is still TODO, in file order.
-func (d *document) blanks(r *Report) {
+// blanks returns the path of every value that is still TODO, in file order.
+func (d *document) blanks() [][]string {
 	type entry struct {
 		line int
 		path []string
@@ -120,7 +188,9 @@ func (d *document) blanks(r *Report) {
 		}
 		return pointer(found[i].path) < pointer(found[j].path)
 	})
+	var paths [][]string
 	for _, f := range found {
-		r.Blanks = append(r.Blanks, fmt.Sprintf("%s:%d: %s", d.file, f.line, d.label(f.path)))
+		paths = append(paths, f.path)
 	}
+	return paths
 }
