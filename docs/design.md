@@ -282,9 +282,20 @@ home services. Same template and conventions; only the last hop differs.
 ## 13. Backups
 
 - Every production SQLite app replicates continuously to its own bucket.
-- **Nightly restore check** (a workflow in this repo): for each app, restore
-  the latest replica, run `PRAGMA integrity_check`, check the newest row is
-  recent, and fail loudly otherwise. This is what proves backups work.
+- **Nightly restore check** (`.github/workflows/restore-check.yml`, which runs
+  `cmd/autoship-restore-check`): for each `active` app in `namespaces.yaml`
+  with a backup bucket, restore the latest replica, run `PRAGMA
+  integrity_check`, and report the backup's age: the time of its newest
+  replicated change. This is what proves backups work.
+  - It fails when a restore fails, when the integrity check is not ok, or when
+    the backup is older than the app's own limit, the optional
+    `backup_max_age` in `namespaces.yaml`. Without a limit the age is only
+    reported: apps scale to zero and some go days without a write, so one
+    fixed limit would give false alarms. That also means that, for an app
+    without a limit, replication that has stopped shows only as a growing age.
+  - Apps whose bucket is still blank are skipped with a warning. A run that
+    checked no app at all fails, because it proves nothing.
+  - It only reads the buckets, with the nightly check key (§15).
 - Later, for previews: the nightly job runs each app's anonymisation script
   and uploads a scrubbed copy to the preview-seed bucket. Previews never read
   production data.
@@ -316,7 +327,7 @@ home services. Same template and conventions; only the last hop differs.
 | Cloudflare API tokens | one zone each | broker only | broker |
 | Tailscale OAuth client | issue tagged keys | broker only | broker |
 | Litestream key | one app's bucket | Fly secrets (`LITESTREAM_*`) | Litestream |
-| Nightly check key | read all backup buckets | this repo's secrets / broker | nightly job |
+| Nightly check key | read all backup buckets | this repo's secrets (`BACKUP_READ_ACCESS_KEY_ID`, `BACKUP_READ_SECRET_ACCESS_KEY`) / broker | nightly job |
 | Local restore key | read-only, one bucket | `.env` (never in files) | `make restore-check` |
 | App runtime secrets | per app | Fly secrets | the app |
 

@@ -7,8 +7,11 @@
 #
 # The two secrets hold one read-only key for every backup bucket (README.md).
 #
-# GitHub turns a schedule off after 60 days without a commit in a public repo.
-# It mails a warning first; turn it on again on the workflow's page.
+# In a public repo GitHub turns a schedule off after 60 days without activity
+# in the repo, and then this check stops without a failure. To turn it on
+# again: gh workflow enable restore-check.yml
+# GitHub reports a failed nightly run to one user: whoever made this workflow,
+# last changed its cron line, or last enabled it again.
 
 name: restore-check
 
