@@ -122,6 +122,12 @@ for both targets.
 (Production apps on Fly keep running regardless; only deploys and agents
 depend on home.)
 
+**D28. autoship-platform is public.** *Why:* the batterysense organisation's
+repos must call its reusable workflows, and a private repo's reusable workflows
+can only be called from repos of the same owner; the called workflow must also
+check out this repo's files with the caller's token. It already may hold no
+secrets.
+
 ## Retired
 
 **D27. hammerfall is being stopped**: final restore to the NAS, delete the Fly

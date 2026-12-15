@@ -18,9 +18,11 @@ them when the trigger happens, not before.
 2. Retire hammerfall (see decisions D27).
 3. Move DNS to Cloudflare: one login, accounts `personal` and `batterysense`.
    Recreate MXroute records (MX, SPF, DKIM, DMARC) before switching
-   nameservers. Zone-scoped API tokens.
+   nameservers. Zone-scoped API tokens. *Started.*
 4. Create the `batterysense` GitHub org and Fly org; move the website.
-5. Start the `namespaces` registry in this repo.
+   *GitHub organisation `BatterySense` created (2026-12-15).*
+5. Start the `namespaces` registry in this repo. *Started: the format is in
+   place (`namespaces.yaml`), the IDs are still to be filled in.*
 
 ## Next (build)
 
@@ -32,6 +34,8 @@ them when the trigger happens, not before.
 8. **Shared deploy workflow** (`deploy.yml`, reusable, tagged `v1`): validate
    config, generated-files check, vet, test, deploy, verify `/healthz` commit.
    v0 credential: a per-app deploy token as a repo secret, *replaced in step 10*.
+   *Built at v0, not tagged, and not yet run for real. Before apps can call it
+   the owner makes this repo public (D28) and tags `v1`.*
 9. **Nightly restore check** for every app.
 10. **Broker v0**: one job only — swap a GitHub OIDC token (checks in design
     §11) for a short-lived deploy token for one app. Remove the repo secrets.
