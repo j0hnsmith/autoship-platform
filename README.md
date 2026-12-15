@@ -14,7 +14,7 @@ wanted and have the how happen, inside rules enforced in code.
 | Path | What |
 | --- | --- |
 | `.github/workflows/checks.yml` | Shared checks for an app: its config, generated files, `go vet`, `go test`. |
-| `.github/workflows/deploy.yml` | Shared deploy: the checks, then Fly, then proof that the new commit is live. |
+| `.github/workflows/deploy.yml` | Shared deploy: the checks, a strict check of `fly.toml`, then Fly, then proof that the new commit is live. |
 | `.github/workflows/restore-check.yml` | Nightly proof that each app's backup restores. |
 | `scripts/` | What the deploy workflow runs: the deploy rules, and the install of a pinned flyctl. |
 | `cmd/autoship-validate` | The validator for an app's config and for the registry. |
@@ -23,7 +23,7 @@ wanted and have the how happen, inside rules enforced in code.
 | `namespaces.yaml` | The registry: which app lives where. Names and IDs only, never a secret. |
 | `tests/` | Tests of the deploy rules and of the restore check, with nothing real touched. |
 
-The broker comes later (see the roadmap).
+The broker comes later (see the roadmap), in its own repo, `autoship-broker`.
 
 | Doc | What |
 | --- | --- |
@@ -53,8 +53,8 @@ it prints `name=<app name>`.
 ## Use the workflows in an app
 
 > **Not usable yet.** Neither workflow has run for real: the deploy rules are
-> tested only against stand-ins. Apps can call them only once the owner has
-> made this repo public and tagged `v1`.
+> tested only against stand-ins. This repo is public, so apps can call them as
+> soon as the owner has tagged `v1`.
 
 Always call a tag, never `@main`. Checks on pull requests, for example in
 `.github/workflows/ci.yml`:
@@ -88,9 +88,17 @@ jobs:
 
 - **Permissions:** `contents: read` is all either workflow needs.
 - **Secret:** `FLY_API_TOKEN`, a repository secret in the app's repo, holding a
-  Fly deploy token for that one app: `fly tokens create deploy --app <name>`,
-  with `--expiry` to make it last less than its default 20 years. Copy the whole
-  string, including `FlyV1 `.
+  Fly deploy token for that one app. Make it with:
+
+  ```sh
+  fly tokens create deploy -a <app> -x 2160h
+  ```
+
+  Always give `-x`: without it the token lasts 20 years. `2160h` is 90 days.
+  **Once it expires, deploys fail until you make a new token and set the secret
+  again**; the app itself keeps running. Copy the whole string, including
+  `FlyV1 `.
+
   Pass it by name as above: `secrets: inherit` does not work for a repo with
   another owner. The broker replaces it later (roadmap step 10). `checks.yml`
   needs no secret; don't give it one, because it runs the app's own code.
@@ -104,6 +112,13 @@ What to expect from a deploy:
 
 - Anything but a push to `main` is refused. `make deploy` on your own machine
   remains the way to deploy by hand.
+- Before deploying it runs `fly config validate --strict`, which refuses any key
+  in `fly.toml` that Fly does not know. Without it Fly ignores such a key
+  silently. Nothing is deployed when it fails.
+- **Pull-request checks cannot run that strict check**: flyctl needs a token for
+  it and they hold none. So a misspelt key shows up only at the deploy. To find
+  it earlier, run `fly config validate --strict` in the app's folder while
+  logged in to Fly.
 - It passes only when `https://<name>.fly.dev/healthz` returns `ok <commit>`
   for the deployed commit, within 5 minutes. A failure there does not roll the
   app back.

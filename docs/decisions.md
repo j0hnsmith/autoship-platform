@@ -128,6 +128,14 @@ can only be called from repos of the same owner; the called workflow must also
 check out this repo's files with the caller's token. It already may hold no
 secrets.
 
+**D29. The broker runs in its own Fly org.** *Why:* a holder of an org token can
+redeploy every app in that org and read its secrets.
+
+**D30. The broker's `registry.yaml` decides grants; `namespaces.yaml` is the
+reference for everything else.** The broker does not read `namespaces.yaml`.
+*Why:* what may be granted is then changed only by a reviewed change in the
+broker's own repo, not by an edit to this one.
+
 ## Retired
 
 **D27. hammerfall is being stopped**: final restore to the NAS, delete the Fly

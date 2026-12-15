@@ -34,8 +34,8 @@ them when the trigger happens, not before.
 8. **Shared deploy workflow** (`deploy.yml`, reusable, tagged `v1`): validate
    config, generated-files check, vet, test, deploy, verify `/healthz` commit.
    v0 credential: a per-app deploy token as a repo secret, *replaced in step 10*.
-   *Built at v0, not tagged, and not yet run for real. Before apps can call it
-   the owner makes this repo public (D28) and tags `v1`.*
+   *Built at v0, not tagged, and not yet run for real. This repo is already
+   public (D28); apps can call it once the owner tags `v1`.*
 9. **Nightly restore check** for every app. *Built, not tagged. Before its first
    run it needs the read-only key and its two secrets (see the README).*
 10. **Broker v0**: one job only — swap a GitHub OIDC token (checks in design

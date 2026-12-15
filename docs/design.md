@@ -1,7 +1,7 @@
 # autoship design
 
-Status: design agreed in conversation, December 2026. Nothing in this repo is
-built yet. Decisions and their reasons are listed in
+Status: design agreed in conversation, December 2026. What is built so far is
+in the [roadmap](roadmap.md). Decisions and their reasons are listed in
 [decisions.md](decisions.md); build order is in [roadmap.md](roadmap.md).
 
 Inspired by [StackRamp](https://github.com/bobbydeveaux/stackramp), adapted
@@ -44,19 +44,26 @@ themselves (see §16). This repo is the deploy side.
 | `batterysense` | `batterysense` org | batterysense | batterysense (same login) | a bucket per app | own OpenRouter key and budget |
 | previews (later) | n/a | previews | n/a | preview-seed bucket | none |
 
+The broker (§11) belongs to no namespace: it has a Fly organisation of its own
+(D29).
+
 A `namespaces` registry file in this repo records, per namespace, the org
 names, Cloudflare zone and account IDs, Access team domain and which app lives
-where. Names and IDs only, no secrets. It is the broker's source of truth
-later; until then it is written by hand as things are created.
+where. Names and IDs only, no secrets. It is written by hand as things are
+created. The broker does not read it: what may be granted is decided only by the
+broker's own `registry.yaml` (§11, D30). This file is the reference for
+everything else, such as the nightly restore check.
 
 ## 4. Components
 
 - **`autoship-template`**: the repo every app starts from (§6).
 - **`autoship-platform`** (this repo): shared GitHub workflows (CI, deploy,
   nightly restore check), the config schema, the `namespaces` registry, and
-  later the broker and generators.
-- **Fly organisations**: one per namespace for production; a separate org for
-  PR previews later, so preview credentials can never reach production.
+  later generators.
+- **`autoship-broker`**: the broker's own repo, with its `registry.yaml` (§11).
+- **Fly organisations**: one per namespace for production; one for the broker
+  alone (D29); a separate org for PR previews later, so preview credentials can
+  never reach production.
 - **Tigris**: one bucket per app for its Litestream replica, with a key that
   can reach only that bucket. One read-only key across all backup buckets for
   the nightly restore check.
@@ -170,13 +177,28 @@ kept 30 days (overridable per app).
 commit. First deploy is manual (create app, volume, bucket, secrets).
 
 **v1 (shared workflow):** each app's workflow calls
-`autoship-platform/.github/workflows/deploy.yml@v1`. On push to `main`:
+`autoship-platform/.github/workflows/deploy.yml@v1`. On push to `main` it runs
+two jobs, each on a fresh runner.
 
-1. validate `autoship.yaml` against the schema;
-2. `go tool templ generate` + `git diff --exit-code`, `go vet`, `go test`;
-3. get a deploy token (from the broker; see §11);
-4. `fly deploy --remote-only --ha=false` with the commit stamped;
-5. poll `/healthz` until it returns the deployed commit, or fail.
+The **checks job** runs the app's own code, so it may only read the repo and
+never gets a credential. Pull requests run the same checks.
+
+1. validate `autoship.yaml` against the schema, and `fly.toml` against it;
+2. `go tool templ generate` + `git diff --exit-code`, `go vet`, `go test`.
+
+The **deploy job** runs only if the checks pass. It alone gets the Fly deploy
+token, and it runs none of the app's code on the runner.
+
+3. get a deploy token (from the broker, see §11; until then a repo secret);
+4. `fly config validate --strict` on the app's `fly.toml`, because without
+   `--strict` flyctl silently drops keys it doesn't know. It is in this job
+   because flyctl refuses to run it without a token;
+5. `fly deploy --remote-only --ha=false` with the commit stamped;
+6. poll `/healthz` until it returns the deployed commit, or fail.
+
+Two jobs, because any code in a job that may ask GitHub for an identity token
+(`id-token: write`, which the deploy job needs once the broker exists) can ask
+for one. The app's tests, or a bad dependency, must not be able to.
 
 GitHub environments (protected `production` with `main`-only secrets) are
 **not used**: in private repos they need GitHub Pro/Team. The broker gives a
@@ -188,21 +210,33 @@ Apps pin a tag, never `@main`; upgrading an app is a one-line change.
 
 The single place that grants credentials, for CI, agents and provisioning. It
 issues short-lived, narrow credentials and gets out of the way; it is not in
-the data path. If it is down, new deploys stop but running apps carry on.
+the data path. If it is down, new deploys stop but running apps carry on. Its
+code and its own design are in the `autoship-broker` repo.
 
-**CI identity (GitHub OIDC).** The workflow requests an OIDC token
-(`permissions: id-token: write`) and presents it. The broker checks:
+**What may be granted.** The broker's own `registry.yaml`, in the
+`autoship-broker` repo, alone decides it (D30), so every change to what may be
+granted is reviewed there. The broker does not read `namespaces.yaml` (§3).
+
+**CI identity (GitHub OIDC).** The workflow's deploy job requests an OIDC token
+(`permissions: id-token: write`, on that job only; §10) and presents it. The
+broker checks:
 
 - signature against GitHub's keys;
-- `repository_id` and owner are registered (IDs, so a recreated repo with the
-  same name doesn't pass);
+- `repository_id` and owner are in `registry.yaml` (IDs, so a recreated repo
+  with the same name doesn't pass);
 - `ref == refs/heads/main` and `event_name == push` for production;
 - `job_workflow_ref` is this repo's deploy workflow at an approved tag — so an
-  app repo cannot obtain a token by editing its own workflow file.
+  app repo cannot obtain a token by editing its own workflow file;
+- `job_workflow_sha` is an approved commit, because a tag can be moved;
+- `runner_environment` is `github-hosted`, so a job on someone's own machine
+  gets nothing.
 
-It then maps repo → app → namespace (from the registry) and mints a
-deploy token for that one app with ~15 minute expiry. `pull_request` events
-can only obtain tokens for the previews org.
+It then maps repo → app → namespace (from `registry.yaml`) and mints a deploy
+token for that one app with ~15 minute expiry, through the `deploy_token`
+endpoint of Fly's Machines API (`POST /v1/apps/<app>/deploy_token`). *Not yet
+confirmed:* that this endpoint accepts an organisation token, which is what the
+broker would hold. The owner will test it. `pull_request` events can only obtain
+tokens for the previews org.
 
 **Ensure (provisioning).** Before deploying, the workflow asks the broker to
 ensure the resources in `autoship.yaml` (at the OIDC token's commit) exist:
@@ -216,8 +250,10 @@ identified by Tailscale `WhoIs` tags (`tag:agent`). Rules decide what each
 identity may obtain (e.g. create repos in the batterysense org; never deploy
 to production directly).
 
-**Operational rules.** Runs publicly (GitHub-hosted runners must reach it),
-on Fly or a Cloudflare Worker; does nothing without a valid signed identity.
+**Operational rules.** Runs publicly (GitHub-hosted runners must reach it), on
+Fly in an organisation of its own, because whoever holds an organisation's token
+can redeploy every app in it and read its secrets (D29). Does nothing without a
+valid signed identity.
 Very little code, nothing else alongside it. Every grant is logged (to the
 agent store once it exists). The owner keeps personal Fly/GitHub/Cloudflare
 logins for break-glass; agents never get them.
