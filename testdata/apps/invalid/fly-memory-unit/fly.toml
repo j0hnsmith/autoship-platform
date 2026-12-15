@@ -1,0 +1,21 @@
+app = "shop"
+primary_region = "lhr"
+
+[env]
+  ACCESS_MODE = "public"
+  DATABASE_PATH = "/data/app.db"
+
+[[mounts]]
+  source = "shop_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 7001
+  auto_stop_machines = "stop"
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    path = "/healthz"
+
+[[vm]]
+  memory = "262144kb"

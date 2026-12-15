@@ -1,0 +1,59 @@
+# Fly config. Maintained by hand until autoship-platform generates it from
+# autoship.yaml; keep the two in agreement.
+#
+# One machine only: a volume mounts on one machine at a time, and SQLite has a
+# single writer. `make deploy` passes --ha=false.
+
+app = "demo-app"
+primary_region = "lhr"
+kill_signal = "SIGTERM"
+# Longer than the app's 25s graceful shutdown, so it finishes before SIGKILL.
+kill_timeout = "30s"
+
+[build]
+
+[env]
+  ADDR = ":7001"
+  ACCESS_MODE = "public"
+  # Remove DATABASE_PATH and [[mounts]] for an app without a database.
+  DATABASE_PATH = "/data/app.db"
+  # LITESTREAM_BUCKET, LITESTREAM_ACCESS_KEY_ID and LITESTREAM_SECRET_ACCESS_KEY
+  # are Fly secrets. For sso: CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD here.
+
+# Create before the first deploy:
+#   fly volumes create demo_app_data --region lhr --size 1
+[[mounts]]
+  source = "demo_app_data"
+  destination = "/data"
+  snapshot_retention = 14
+
+[http_service]
+  internal_port = 7001
+  force_https = true
+  # Stopped when idle, started by the next request. min_machines_running MUST
+  # be 0, or the proxy never stops the last machine. An open Datastar stream
+  # counts as activity, so "idle" means "no open tabs".
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  # Datastar streams are long-lived connections, so the limits are set well
+  # above a handful of open tabs.
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 100
+    hard_limit = 150
+
+  # /healthz touches the database and returns the commit. The grace period is
+  # long because the first boot onto an empty volume restores from Litestream
+  # before the app starts.
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "2s"
+    grace_period = "90s"
+    method = "GET"
+    path = "/healthz"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

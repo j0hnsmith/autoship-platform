@@ -1,0 +1,10 @@
+name: shop
+namespace: personal
+regoin: lhr
+domain: ""
+access: public
+target: fly
+sqlite:
+  allow_empty_on_restore_failure: false
+vm:
+  memory: 256

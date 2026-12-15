@@ -1,0 +1,8 @@
+name: shop
+namespace: personal
+region: lhr
+domain: ""
+access: public
+target: fly
+vm:
+  memory: 256

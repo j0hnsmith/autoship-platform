@@ -1,0 +1,103 @@
+# The namespaces registry: which accounts each namespace uses and which apps
+# live in it (docs/design.md section 3).
+#
+# NAMES AND IDS ONLY, NEVER A SECRET. This repo is public. The schema
+# (schema/namespaces.schema.json) refuses any other field.
+#
+# TODO marks a value that is not known yet. Replace it with the real value;
+# never guess one. "" means "there is none", and only two fields allow it:
+#   domain: ""         the app has no domain of its own
+#   backup_bucket: ""  the app has no database
+#
+# Check the file and list what is still TODO:
+#   go run ./cmd/autoship-validate registry
+# Fail while anything is still TODO:
+#   go run ./cmd/autoship-validate registry --strict
+#
+# Where to find each value:
+#   fly_org             the slug shown by: fly orgs list
+#   account_id          Cloudflare dashboard, the account's ID; keep the quotes
+#   access_team_domain  Cloudflare Zero Trust settings: <team>.cloudflareaccess.com
+#   zones               one entry per domain in the Cloudflare account, with the
+#                       zone ID from the domain's overview page:
+#                         zones:
+#                           - name: example.co.uk
+#                             id: "<zone ID>"
+#                       or [] if the account has none
+#   github_repo         owner/name, and: gh api repos/<owner>/<name> --jq .id
+#   fly_app             the name shown by: fly apps list
+#   backup_bucket       the app's own Tigris bucket: fly storage list
+#                       Not the old shared litestream-storage bucket: leave TODO
+#                       until the app has its own (docs/decisions.md D12).
+#   access              public or sso
+
+namespaces:
+  personal:
+    github:
+      owner: j0hnsmith
+      id: 118963
+    fly_org: TODO
+    cloudflare:
+      account_id: TODO
+      access_team_domain: TODO
+      zones: TODO
+    apps:
+      - name: acca
+        github_repo:
+          name: TODO
+          id: TODO
+        fly_app: TODO
+        backup_bucket: TODO
+        domain: TODO
+        access: TODO
+        status: active
+
+      # "investment tracker" in docs/audit-2026-12.md. The name here is only
+      # that description with a dash, not a known Fly app or repo name: change
+      # it if the app is called something else.
+      - name: investment-tracker
+        github_repo:
+          name: TODO
+          id: TODO
+        fly_app: TODO
+        backup_bucket: TODO
+        domain: TODO
+        access: TODO
+        status: active
+
+      # Being stopped (docs/decisions.md D27). Remove this entry once the app
+      # is gone. access stays TODO: hammerfall is reachable only over the
+      # tailnet, a mode that is not supported yet.
+      - name: hammerfall
+        github_repo:
+          name: TODO
+          id: TODO
+        fly_app: TODO
+        backup_bucket: TODO
+        domain: TODO
+        access: TODO
+        status: retiring
+
+  batterysense:
+    github:
+      owner: BatterySense
+      id: 369459078
+    fly_org: TODO
+    cloudflare:
+      account_id: TODO
+      access_team_domain: TODO
+      zones: TODO
+    apps:
+      # "the BatterySense website" in docs/audit-2026-12.md. The name here is
+      # only that description with a dash, not a known Fly app or repo name.
+      # The audit found no Litestream on it: if it keeps no database, write
+      # backup_bucket: ""
+      - name: batterysense-website
+        github_repo:
+          name: TODO
+          id: TODO
+        fly_app: TODO
+        backup_bucket: TODO
+        domain: TODO
+        access: TODO
+        status: active

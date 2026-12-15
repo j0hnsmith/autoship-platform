@@ -1,0 +1,41 @@
+namespaces:
+  personal:
+    github:
+      owner: someone
+      id: 1001
+    fly_org: some-org
+    cloudflare:
+      account_id: "0123456789abcdef0123456789abcdef"
+      access_team_domain: someone.cloudflareaccess.com
+      zones:
+        - name: example.com
+          id: "1123456789abcdef0123456789abcdef"
+    apps:
+      - name: shop
+        github_repo:
+          name: someone/shop
+          id: 2001
+        fly_app: shop
+        backup_bucket: shop-backup
+        domain: shop.example.com
+        access: sso
+        status: active
+      - name: old-site
+        github_repo:
+          name: Someone/old.site
+          id: 2002
+        fly_app: old-site-1
+        backup_bucket: ""
+        domain: ""
+        access: public
+        status: retiring
+  batterysense:
+    github:
+      owner: Some-Company
+      id: 1002
+    fly_org: company-org
+    cloudflare:
+      account_id: "2123456789abcdef0123456789abcdef"
+      access_team_domain: company.cloudflareaccess.com
+      zones: []
+    apps: []

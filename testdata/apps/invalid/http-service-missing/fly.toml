@@ -1,0 +1,13 @@
+app = "shop"
+primary_region = "lhr"
+
+[env]
+  ACCESS_MODE = "public"
+  DATABASE_PATH = "/data/app.db"
+
+[[mounts]]
+  source = "shop_data"
+  destination = "/data"
+
+[[vm]]
+  memory = "256mb"

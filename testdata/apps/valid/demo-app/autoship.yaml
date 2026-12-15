@@ -1,0 +1,29 @@
+# What this app is, for the autoship platform. Describes the app, not the cloud.
+#
+# Until autoship-platform can generate fly.toml from this file, fly.toml is
+# maintained by hand and MUST agree with it (name, region, memory, sqlite).
+# scripts/init.sh fills in the placeholders for a new app.
+
+name: demo-app              # Fly app name, lowercase letters, digits and dashes
+namespace: personal        # personal | batterysense
+region: lhr
+domain: ""                 # e.g. complaints.batterysense.co.uk; empty = demo-app.fly.dev
+
+# public:  anyone can reach it (websites, webhooks, contact forms)
+# sso:     behind Cloudflare Access; the app verifies the Access token itself
+# tailnet: not supported by this template yet (see AGENTS.md)
+access: public
+
+# fly | home. Only fly is supported until the home deploy path exists.
+target: fly
+
+# Remove this block (and see AGENTS.md "Apps without a database") if the app
+# keeps no state.
+sqlite:
+  # Start with an empty database if a replica exists but cannot be restored.
+  # Only for apps whose data can be rebuilt from elsewhere. Default false:
+  # the machine refuses to start instead.
+  allow_empty_on_restore_failure: false
+
+vm:
+  memory: 256

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "autoship.yaml",
+  "$comment": "Where a value can be refused for its form, the validator prints the description beside the rule, so write descriptions to follow the word 'want'. 'tailnet' and 'home' are left out on purpose: the validator says they are not supported yet.",
+  "type": "object",
+  "required": ["name", "namespace", "access", "target", "vm"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "a Fly app name: 1 to 63 lowercase letters, digits and dashes, with no dash at the start or end",
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "namespace": {
+      "description": "the namespace the app and all its resources belong to",
+      "enum": ["personal", "batterysense"]
+    },
+    "region": {
+      "description": "a Fly region code such as lhr",
+      "type": "string",
+      "minLength": 1,
+      "default": "lhr"
+    },
+    "domain": {
+      "description": "a full lowercase hostname such as complaints.batterysense.co.uk (no wildcard, scheme, port or path), or \"\" for <name>.fly.dev",
+      "type": ["string", "null"],
+      "maxLength": 253,
+      "pattern": "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$",
+      "default": ""
+    },
+    "access": {
+      "description": "who can reach the app: public is anyone, sso is behind Cloudflare Access",
+      "enum": ["public", "sso"]
+    },
+    "target": {
+      "description": "where the app runs",
+      "enum": ["fly"]
+    },
+    "sqlite": {
+      "description": "a block with allow_empty_on_restore_failure, or no sqlite key at all for an app without a database",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_empty_on_restore_failure": {
+          "description": "true only if the data can be rebuilt: the app then starts with an empty database when the backup cannot be restored",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "vm": {
+      "type": "object",
+      "required": ["memory"],
+      "additionalProperties": false,
+      "properties": {
+        "memory": {
+          "description": "memory in MB, a multiple of 256",
+          "type": "integer",
+          "minimum": 256,
+          "multipleOf": 256
+        }
+      }
+    }
+  },
+  "if": {
+    "required": ["access"],
+    "properties": { "access": { "const": "sso" } }
+  },
+  "then": {
+    "required": ["domain"],
+    "properties": { "domain": { "type": "string", "minLength": 1 } }
+  }
+}

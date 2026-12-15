@@ -1,0 +1,2 @@
+# Go caches of the checks and of agents that cannot write to their home folder
+.cache/

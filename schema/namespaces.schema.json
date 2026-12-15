@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "namespaces.yaml",
+  "$comment": "Names and IDs only, never a secret. Every object refuses fields that are not listed, so there is nowhere to put a key: do not loosen that. TODO marks a value not filled in yet. The validator prints a description after the word 'want'.",
+  "type": "object",
+  "required": ["namespaces"],
+  "additionalProperties": false,
+  "properties": {
+    "namespaces": {
+      "type": "object",
+      "required": ["personal", "batterysense"],
+      "additionalProperties": false,
+      "properties": {
+        "personal": { "$ref": "#/$defs/namespace" },
+        "batterysense": { "$ref": "#/$defs/namespace" }
+      }
+    }
+  },
+  "$defs": {
+    "blank": { "const": "TODO" },
+    "id": {
+      "description": "a GitHub numeric ID",
+      "type": "integer",
+      "minimum": 1
+    },
+    "slug": {
+      "description": "1 to 63 lowercase letters, digits and dashes, with no dash at the start or end",
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "hostname": {
+      "description": "a full lowercase hostname such as example.co.uk",
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$"
+    },
+    "cloudflare_id": {
+      "description": "a Cloudflare ID: 32 characters 0-9 and a-f, in quotes",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "namespace": {
+      "type": "object",
+      "required": ["github", "fly_org", "cloudflare", "apps"],
+      "additionalProperties": false,
+      "properties": {
+        "github": {
+          "type": "object",
+          "required": ["owner", "id"],
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "anyOf": [
+                { "$ref": "#/$defs/blank" },
+                {
+                  "description": "a GitHub user or organisation login",
+                  "type": "string",
+                  "maxLength": 39,
+                  "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$"
+                }
+              ]
+            },
+            "id": { "anyOf": [{ "$ref": "#/$defs/blank" }, { "$ref": "#/$defs/id" }] }
+          }
+        },
+        "fly_org": { "anyOf": [{ "$ref": "#/$defs/blank" }, { "$ref": "#/$defs/slug" }] },
+        "cloudflare": {
+          "type": "object",
+          "required": ["account_id", "access_team_domain", "zones"],
+          "additionalProperties": false,
+          "properties": {
+            "account_id": { "anyOf": [{ "$ref": "#/$defs/blank" }, { "$ref": "#/$defs/cloudflare_id" }] },
+            "access_team_domain": {
+              "anyOf": [
+                { "$ref": "#/$defs/blank" },
+                {
+                  "description": "a Cloudflare Access team domain, <team>.cloudflareaccess.com",
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.cloudflareaccess\\.com$"
+                }
+              ]
+            },
+            "zones": {
+              "anyOf": [
+                { "$ref": "#/$defs/blank" },
+                { "type": "array", "items": { "$ref": "#/$defs/zone" } }
+              ]
+            }
+          }
+        },
+        "apps": { "type": "array", "items": { "$ref": "#/$defs/app" } }
+      }
+    },
+    "zone": {
+      "type": "object",
+      "required": ["name", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "anyOf": [{ "$ref": "#/$defs/blank" }, { "$ref": "#/$defs/hostname" }] },
+        "id": { "anyOf": [{ "$ref": "#/$defs/blank" }, { "$ref": "#/$defs/cloudflare_id" }] }
+      }
+    },
+    "app": {
+      "type": "object",
+      "required": ["name", "github_repo", "fly_app", "backup_bucket", "domain", "access", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/slug" },
+        "github_repo": {
+          "type": "object",
+          "required": ["name", "id"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "anyOf": [
+                { "$ref": "#/$defs/blank" },
+                {
+                  "description": "a GitHub repo as owner/name",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)*/[A-Za-z0-9._-]{1,100}$"
+                }
+              ]
+            },
+            "id": { "anyOf": [{ "$ref": "#/$defs/blank" }, { "$ref": "#/$defs/id" }] }
+          }
+        },
+        "fly_app": { "anyOf": [{ "$ref": "#/$defs/blank" }, { "$ref": "#/$defs/slug" }] },
+        "backup_bucket": {
+          "anyOf": [
+            { "$ref": "#/$defs/blank" },
+            {
+              "description": "a bucket name: 3 to 63 lowercase letters, digits, dots and dashes; or \"\" for an app without a database",
+              "type": "string",
+              "pattern": "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          ]
+        },
+        "domain": {
+          "anyOf": [
+            { "$ref": "#/$defs/blank" },
+            {
+              "description": "a full lowercase hostname such as complaints.batterysense.co.uk, or \"\" for an app without its own domain",
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$"
+            }
+          ]
+        },
+        "access": { "enum": ["public", "sso", "TODO"] },
+        "status": { "enum": ["active", "retiring"] }
+      },
+      "if": {
+        "required": ["access"],
+        "properties": { "access": { "const": "sso" } }
+      },
+      "then": { "properties": { "domain": { "minLength": 1 } } }
+    }
+  }
+}

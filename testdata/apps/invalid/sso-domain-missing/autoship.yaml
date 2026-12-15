@@ -1,0 +1,9 @@
+name: shop
+namespace: personal
+region: lhr
+access: sso
+target: fly
+sqlite:
+  allow_empty_on_restore_failure: false
+vm:
+  memory: 256
