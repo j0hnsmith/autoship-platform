@@ -148,6 +148,8 @@ reads: it never writes to or deletes from a bucket.
 - Without `backup_max_age` the age is only reported, because an app that nobody
   uses writes nothing for days.
 - An app with blanks in the registry is skipped with a warning.
+- A run that checked no app at all fails, because it proves nothing. Until the
+  registry is filled in, that is every run.
 
 ```sh
 go run ./cmd/autoship-restore-check    # needs the two variables below
