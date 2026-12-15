@@ -1,0 +1,90 @@
+# Shared checks for an autoship app: its config, its generated files, vet and
+# tests. An app's pull-request CI calls this, and so does deploy.yml.
+# README.md shows how. It needs no secret and must never be given one, because
+# it runs the app's own code.
+
+name: checks
+
+on:
+  workflow_call:
+    outputs:
+      name:
+        description: The app's name, from its validated autoship.yaml
+        value: ${{ jobs.checks.outputs.name }}
+
+permissions:
+  contents: read
+
+# Named explicitly, bash also stops when the first command of a pipe fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      name: ${{ steps.config.outputs.name }}
+    steps:
+      # The github context describes the calling app; only the job context
+      # knows which commit of autoship-platform this file came from. actionlint
+      # 1.7.12 does not know those two fields yet, hence the whole context.
+      - name: Find this workflow's own version
+        id: platform
+        env:
+          JOB: ${{ toJSON(job) }}
+        run: |
+          jq -r 'if ((.workflow_repository // "") | test("^[^/\\s]+/[^/\\s]+$"))
+                 and ((.workflow_sha // "") | test("^[0-9a-f]{40}$"))
+            then "repository=\(.workflow_repository)", "sha=\(.workflow_sha)"
+            else error("GitHub did not say which version of autoship-platform this is")
+            end' <<<"$JOB" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Check out the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+
+      - name: Check out autoship-platform at this workflow's version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.platform.outputs.repository }}
+          ref: ${{ steps.platform.outputs.sha }}
+          path: platform
+          persist-credentials: false
+
+      - name: Set up Go for the validator
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: platform/go.mod
+          cache: false
+
+      - name: autoship.yaml is valid and fly.toml agrees with it
+        id: config
+        working-directory: platform
+        run: go run ./cmd/autoship-validate app ../app >>"$GITHUB_OUTPUT"
+
+      - name: Set up Go for the app
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+
+      # Plain `git diff` does not see new files, so a generated file that was
+      # never committed has to be marked first.
+      - name: Generated files are up to date
+        working-directory: app
+        run: |
+          go tool templ generate
+          git add --intent-to-add .
+          git diff --exit-code
+
+      - name: Vet
+        working-directory: app
+        run: go vet ./...
+
+      - name: Test
+        working-directory: app
+        run: go test ./...

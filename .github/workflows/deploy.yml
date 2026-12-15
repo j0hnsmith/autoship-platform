@@ -1,0 +1,89 @@
+# Shared deploy for an autoship app: the shared checks, then a deploy to Fly,
+# then proof that the running app is the deployed commit. README.md shows how
+# an app calls it. Only a push to main is deployed.
+#
+# v0 credential: the app's repo holds a Fly deploy token for that one app, until
+# the broker replaces it (docs/roadmap.md step 10).
+
+name: deploy
+
+on:
+  workflow_call:
+    secrets:
+      FLY_API_TOKEN:
+        description: A Fly deploy token for this one app
+        required: true
+
+permissions:
+  contents: read
+
+# Named explicitly, bash also stops when the first command of a pipe fails.
+defaults:
+  run:
+    shell: bash
+
+# Deploys of one app run one after another, in push order. A running deploy is
+# never stopped by a newer push; of the waiting ones GitHub keeps the newest.
+# Event and ref are in the name so that a wrongly wired pull request cannot take
+# the place of a waiting deploy of main.
+concurrency:
+  group: autoship-deploy-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Runs the app's own code, so it gets no secret.
+  checks:
+    uses: ./.github/workflows/checks.yml
+
+  # The only job that gets the Fly token, and only on its deploy step. It runs
+  # none of the app's code: Fly's remote builder does the build.
+  deploy:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # As in checks.yml.
+      - name: Find this workflow's own version
+        id: platform
+        env:
+          JOB: ${{ toJSON(job) }}
+        run: |
+          jq -r 'if ((.workflow_repository // "") | test("^[^/\\s]+/[^/\\s]+$"))
+                 and ((.workflow_sha // "") | test("^[0-9a-f]{40}$"))
+            then "repository=\(.workflow_repository)", "sha=\(.workflow_sha)"
+            else error("GitHub did not say which version of autoship-platform this is")
+            end' <<<"$JOB" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Check out the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+
+      - name: Check out autoship-platform at this workflow's version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.platform.outputs.repository }}
+          ref: ${{ steps.platform.outputs.sha }}
+          path: platform
+          persist-credentials: false
+
+      # tests/deploy_rules_test.sh runs the deploy.sh lines below as they stand.
+      - name: Only a push to main is deployed
+        run: platform/scripts/deploy.sh allowed
+
+      - name: Install flyctl
+        run: platform/scripts/install-flyctl.sh
+
+      - name: Deploy
+        id: deploy
+        env:
+          APP_NAME: ${{ needs.checks.outputs.name }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: platform/scripts/deploy.sh deploy app
+
+      - name: The running app is the deployed commit
+        env:
+          APP_NAME: ${{ needs.checks.outputs.name }}
+          COMMIT: ${{ steps.deploy.outputs.commit }}
+        run: platform/scripts/deploy.sh verify
