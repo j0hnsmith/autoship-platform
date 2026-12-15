@@ -1,0 +1,54 @@
+# The nightly proof that the apps' backups can be restored (docs/design.md
+# section 13). All the logic is in cmd/autoship-restore-check. It only reads
+# the buckets.
+#
+# This log is public: it shows app and bucket names, ages and reasons. Never
+# print more here, and never upload a restored copy as an artifact.
+#
+# The two secrets hold one read-only key for every backup bucket (README.md).
+#
+# GitHub turns a schedule off after 60 days without a commit in a public repo.
+# It mails a warning first; turn it on again on the workflow's page.
+
+name: restore-check
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # 03:17 UTC; the full hour is GitHub's busiest
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-check
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  restore-check:
+    runs-on: ubuntu-latest
+    # The command gives each app 15 minutes of its own.
+    timeout-minutes: 180
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install Litestream
+        run: scripts/install-litestream.sh
+
+      - name: Restore and check every backup
+        env:
+          BACKUP_READ_ACCESS_KEY_ID: ${{ secrets.BACKUP_READ_ACCESS_KEY_ID }}
+          BACKUP_READ_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_READ_SECRET_ACCESS_KEY }}
+        run: go run ./cmd/autoship-restore-check
