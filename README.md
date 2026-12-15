@@ -15,13 +15,15 @@ wanted and have the how happen, inside rules enforced in code.
 | --- | --- |
 | `.github/workflows/checks.yml` | Shared checks for an app: its config, generated files, `go vet`, `go test`. |
 | `.github/workflows/deploy.yml` | Shared deploy: the checks, then Fly, then proof that the new commit is live. |
+| `.github/workflows/restore-check.yml` | Nightly proof that each app's backup restores. |
 | `scripts/` | What the deploy workflow runs: the deploy rules, and the install of a pinned flyctl. |
 | `cmd/autoship-validate` | The validator for an app's config and for the registry. |
+| `cmd/autoship-restore-check` | The restore check that the nightly workflow runs. |
 | `schema/` | JSON Schemas for `autoship.yaml` and `namespaces.yaml`. |
 | `namespaces.yaml` | The registry: which app lives where. Names and IDs only, never a secret. |
-| `tests/deploy_rules_test.sh` | Tests the deploy rules with stand-ins for Fly and the network. |
+| `tests/` | Tests of the deploy rules and of the restore check, with nothing real touched. |
 
-The nightly restore check and the broker come later (see the roadmap).
+The broker comes later (see the roadmap).
 
 | Doc | What |
 | --- | --- |
@@ -113,6 +115,82 @@ What to expect from a deploy:
 - If Fly asks a question, such as whether to replace a machine whose volume is
   missing from `fly.toml`, the deploy stops. Run `make deploy` in a terminal to
   answer it.
+
+## The nightly restore check
+
+> **Not running yet.** It needs the key and the two secrets below. The key
+> set-up comes from Tigris's documentation; none of it has been tried on a real
+> account.
+
+`.github/workflows/restore-check.yml` runs every night, and by hand from the
+Actions page. For each `active` app in `namespaces.yaml` it restores the latest
+backup, runs SQLite's integrity check and reports the backup's age. It only
+reads: it never writes to or deletes from a bucket.
+
+- It **fails** if a restore fails, if the integrity check fails, or if the
+  backup is older than the app's `backup_max_age` in `namespaces.yaml` (a
+  duration such as `48h`).
+- Without `backup_max_age` the age is only reported, because an app that nobody
+  uses writes nothing for days.
+- An app with blanks in the registry is skipped with a warning.
+
+```sh
+go run ./cmd/autoship-restore-check    # needs the two variables below
+bash tests/restore_check_test.sh       # needs no key
+```
+
+### What the owner sets up
+
+One read-only key, made in the [Tigris console](https://console.storage.dev)
+while signed in as an admin of the organisation that holds the backup buckets:
+
+1. Create an access key with no bucket role, because a policy can only add to a
+   role, never narrow it. If the console insists on a role, choose **ReadOnly**
+   on the backup buckets.
+2. Turn its **Default allowed operations** off. Until then the new key can still
+   create buckets and other keys.
+3. Create this policy and attach it to the key. Name every backup bucket twice,
+   once for the bucket and once for its objects:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["s3:ListBucket", "s3:GetObject"],
+         "Resource": [
+           "arn:aws:s3:::FIRST-BACKUP-BUCKET",
+           "arn:aws:s3:::FIRST-BACKUP-BUCKET/*",
+           "arn:aws:s3:::SECOND-BACKUP-BUCKET",
+           "arn:aws:s3:::SECOND-BACKUP-BUCKET/*"
+         ]
+       }
+     ]
+   }
+   ```
+
+4. Save the key as two secrets of this repo, `BACKUP_READ_ACCESS_KEY_ID` and
+   `BACKUP_READ_SECRET_ACCESS_KEY`. Never write it in a file here.
+
+**Add each new app's bucket to the policy.** Tigris does not accept `*` in a
+policy's bucket name, so a bucket that is not named cannot be read and its check
+fails. ([Policies](https://www.tigrisdata.com/docs/iam/policies.md),
+[keys](https://www.tigrisdata.com/docs/iam/manage-access-key.md).)
+
+**One key covers the buckets of one Tigris organisation.** Tigris follows Fly's
+organisations, so a key made in `personal` cannot check BatterySense's backups,
+or the other way round. Don't share a bucket with the other organisation's key
+to get round this: a shared key
+[can also write and delete](https://www.tigrisdata.com/docs/buckets/sharing.md#external-permissions).
+
+### It can stop without telling you
+
+GitHub
+[turns scheduled workflows off](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+in a public repo after 60 days without activity in the repo. No run then means
+no failure either. To switch it on again: Actions page, choose the workflow,
+**Enable workflow**; or `gh workflow enable restore-check.yml`.
 
 ## Change the workflows
 

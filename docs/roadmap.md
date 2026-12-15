@@ -36,7 +36,8 @@ them when the trigger happens, not before.
    v0 credential: a per-app deploy token as a repo secret, *replaced in step 10*.
    *Built at v0, not tagged, and not yet run for real. Before apps can call it
    the owner makes this repo public (D28) and tags `v1`.*
-9. **Nightly restore check** for every app.
+9. **Nightly restore check** for every app. *Built, not tagged. Before its first
+   run it needs the read-only key and its two secrets (see the README).*
 10. **Broker v0**: one job only — swap a GitHub OIDC token (checks in design
     §11) for a short-lived deploy token for one app. Remove the repo secrets.
 11. **Complaints log** (BatterySense, `sso`): first new app on the platform.
@@ -65,8 +66,10 @@ them when the trigger happens, not before.
 
 ## Open questions
 
-- Do Tigris keys support read-only access across several buckets (for the
-  nightly check)? Confirm before designing around it.
+- Read-only Tigris keys across several buckets (for the nightly check): Tigris
+  documents them, with every bucket named in the key's policy and only within
+  one Tigris organisation. Still to be confirmed on the owner's account. The
+  backups of the second organisation need an answer of their own.
 - Personal GitHub org: only for symmetry now (runner and plan reasons fell
   away). Create it or not?
 - Which mailbox receives BatterySense enquiries?
