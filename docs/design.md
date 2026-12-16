@@ -32,7 +32,8 @@ themselves (see §16). This repo is the deploy side.
 - **Namespaces everywhere.** Every resource belongs to exactly one namespace.
 - **Credentials for jobs and agents are short-lived and narrow**, issued by one
   broker, never stored in app repos once the broker exists. The broker only
-  issues them; the shared workflows do the work (D31).
+  issues them; the shared workflows do the work (D31). The one exception: the
+  broker also creates the Tigris backup buckets and their keys (D36).
 - **Rules are enforced in code, not prompts.**
 - **Shared things are versioned**, so one change can't break every app at once.
 - **Never delete data automatically.**
@@ -67,14 +68,16 @@ everything else, such as the nightly restore check.
   alone (D29); a separate org for PR previews later, so preview credentials can
   never reach production.
 - **Tigris**: one bucket per app for its Litestream replica, with a key that
-  can reach only that bucket. One read-only key per Tigris organisation, across
-  its backup buckets, for the nightly restore check.
+  can reach only that bucket. The broker's own key, one per namespace, creates and
+  so owns them (D36). One read-only key per namespace (one Tigris organisation),
+  across its backup buckets, for the nightly restore check.
 - **Cloudflare**: DNS for every domain and Cloudflare Access for `sso` apps.
   One login, one account per namespace (each with its own Zero Trust team).
 - **Tailscale**: the private network between home and Fly. Tags per namespace
   and role, ACLs enforce who reaches what.
 - **The broker** (later, §11): the one place that issues credentials. It does
-  nothing else.
+  nothing else, except that it creates the Tigris backup buckets those credentials
+  are for (D36).
 - **Home Docker VM** (later, §12): a second deploy target on Proxmox.
 
 ## 5. App config: `autoship.yaml`
@@ -178,7 +181,8 @@ kept 30 days (overridable per app).
 **v0 (now):** `make deploy` from a clean tree: `fly deploy --remote-only
 --ha=false --build-arg GIT_COMMIT=<sha>`, then check `/healthz` returns the
 commit. First deploy is manual (create app, volume, bucket, secrets) until
-`provision.yml` exists (below).
+`provision.yml` exists (below). From roadmap step 7 on, create the bucket with the
+namespace's broker key, so that this key owns it (D36).
 
 **v1 (shared workflow):** each app's workflow calls
 `autoship-platform/.github/workflows/deploy.yml@v1`. On push to `main` it runs
@@ -213,18 +217,19 @@ Apps pin a tag, never `@main`; upgrading an app is a one-line change.
 
 ### Deploy and provision
 
-Two shared workflows do all the work on resources, each with only the
-credentials its job needs (D32). Today only `deploy.yml` exists, with a repo
-secret. Its app-exists check, `provision.yml` and the broker are planned
-(roadmap steps 10 and 11).
+Two shared workflows do the work on resources, each with only the credentials its
+job needs (D32). The one exception is the app's backup bucket and its key, which
+the broker creates when `provision.yml` asks (D36). Today only `deploy.yml`
+exists, with a repo secret. Its app-exists check, `provision.yml` and the broker
+are planned (roadmap steps 10 and 11).
 
 | | `deploy.yml` | `provision.yml` (planned) |
 | --- | --- | --- |
 | Runs | on every push to `main` | when `autoship.yaml` changes on `main`, or by hand (`workflow_dispatch`) from `main` |
-| Does | checks that the app exists, deploys it, proves the commit is live | creates what the app needs and is missing |
+| Does | checks that the app exists, deploys it, proves the commit is live | creates what the app needs and is missing; asks the broker for the backup bucket and its key |
 | Asks the broker at | `POST /v1/tokens/deploy` | `POST /v1/tokens/provision` |
-| Gets | a Fly deploy token for its one app, about 15 minutes | a short-lived Fly org token; a Cloudflare token for the app's zone, with DNS and Access permissions; a Tigris credential to create the app's bucket and key; later, Tailscale keys |
-| Secret values | none | the app's new bucket key, once, masked (§15) |
+| Gets | a Fly deploy token for its one app, about 15 minutes | a short-lived Fly org token; a Cloudflare token for the app's zone, with DNS and Access permissions; the app's own Litestream key; later, Tailscale keys |
+| Secret values | none | the app's new Litestream key, once, masked (§15) |
 
 - **Deploy never creates an app.** Its first step will be a read-only check that
   the app exists. If not, it fails with "run provision". A token cannot be made
@@ -244,11 +249,15 @@ and it keeps no state file. It works out every name from `autoship.yaml`
 
 - Each step is "get, and create if missing", never "create and ignore the
   error".
+- The backup bucket and its key are the broker's to create (D36). The job sets the
+  key it gets back as the app's Fly secrets (§15).
 - Only two things are compared and updated: the DNS record's target and the
   Access policy. Everything else is created once.
 - It never deletes anything. Removing an app from the platform leaves its volume
   and bucket in place.
-- A run that fails halfway is fixed by running it again.
+- A run that fails halfway is fixed by running it again. If it lost a Litestream
+  key on the way, the next run needs a new one; who revokes the lost one is
+  [open](roadmap.md#open-questions).
 
 *Not settled:* the foundation below also covers Access policies. Cloudflare has
 [policies that several applications share](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/),
@@ -274,7 +283,7 @@ made (D33).
 | DNS record | `domain`, pointing at `<name>.fly.dev` |
 | Cloudflare zone | looked up by name, from `domain` |
 | Access application | found by `domain` |
-| Tigris bucket | `autoship-<namespace>-<name>` |
+| Tigris bucket | `autoship-<namespace>-<name>`, created by the broker (D36) |
 | Litestream key | held as the app's `LITESTREAM_*` Fly secrets |
 
 An app gets only what its config asks for: no volume, bucket or key without
@@ -297,19 +306,29 @@ not tried):
 Bucket names are
 [unique across all of Tigris](https://www.tigrisdata.com/docs/buckets/bucket-rules.md)
 too (documented: "buckets are global, each requiring a unique name"). So either
-name may already belong to a stranger. Provision must then stop with a clear
-message, and never use that bucket or app.
+name may already belong to a stranger, and that bucket or app must never be used:
+
+- **Bucket:** the broker refuses any bucket its own key does not own, a stranger's
+  or one made with another key, with a clear message that provision shows (D36).
+- **Fly app:** provision finds this out itself, and stops with a clear message.
 
 ## 11. The broker (later)
 
 The single place that grants credentials, for CI and agents. It **only issues
 credentials** (D31): it verifies who is asking, applies its registry's rules,
 returns short-lived, narrow credentials and logs every grant. The only provider
-API calls it makes are the ones that create credentials: Fly tokens, per-job
-Cloudflare tokens and possibly Tigris keys. It never creates, changes or deletes
-resources; the shared workflows do that (§10). It is not in the data path. If it
-is down, new deploys stop but running apps carry on. Its code and its own design
-are in the `autoship-broker` repo.
+API calls it makes are the ones that create credentials: Fly tokens and per-job
+Cloudflare tokens. It never creates, changes or deletes resources; the shared
+workflows do that (§10).
+
+**The one exception is Tigris backup buckets (D36).** There the broker creates the
+bucket, the app's Litestream key and the key's policy, because Tigris lets only the
+key that created a bucket, or an organisation Admin, manage it. The Litestream key
+is also the one credential it issues that is not short-lived.
+
+The broker is not in the data path. If it is down, new deploys stop, and so will
+provisioning and the nightly check once they depend on it, but running apps carry
+on. Its code and its own design are in the `autoship-broker` repo.
 
 Why it is needed (checked by the owner, December 2026):
 
@@ -327,7 +346,9 @@ Why it is needed (checked by the owner, December 2026):
 | `POST /v1/tokens/deploy` | a Fly deploy token for one app | `deploy.yml` |
 | `POST /v1/tokens/provision` | the provision credentials (§10) | `provision.yml` |
 
-Broker v0 builds only the first (roadmap step 10).
+Broker v0 builds only the first (roadmap step 10). The nightly restore check will
+need a request of its own for its read-only key; its endpoint and its checks are
+[open](roadmap.md#open-questions).
 
 **What may be granted.** The broker's own `registry.yaml`, in the
 `autoship-broker` repo, alone decides it (D30), so every change to what may be
@@ -366,10 +387,22 @@ will test it. `pull_request` events can only obtain tokens for the previews org.
 
 **Provision tokens (after v0).** The provision job gets the credentials listed in
 §10, for its own app's namespace and zone. Each Cloudflare token is made for one
-job, by a token whose only permission is creating tokens (§15). Two parts are
-open (see the [roadmap](roadmap.md#open-questions)): whether Fly lets the broker
-make a short-lived org token from its long-lived one, and where a short-lived
-Tigris credential comes from.
+job, by a token whose only permission is creating tokens (§15). One part is open
+(see the [roadmap](roadmap.md#open-questions)): whether Fly lets the broker make a
+short-lived org token from its long-lived one.
+
+**Backup buckets and keys (after v0, D36).** The broker holds one ordinary Tigris
+key per namespace, never an Admin key.
+
+- For a provision request it creates the app's bucket and its Litestream key, with
+  read/write on that bucket only, and returns the key to the job.
+- For the nightly check it creates a read-only key per run, across the backup
+  buckets of one namespace, that stops working after about an hour. A background
+  job deletes expired keys the broker created: that revokes a credential and
+  deletes no data (D24).
+- It rotates Litestream keys. How its own key is rotated is
+  [open](roadmap.md#open-questions), because deleting a bucket's creating key
+  leaves the bucket manageable only by an Admin.
 
 **Agent identity (later).** Agents call the broker over the tailnet and are
 identified by Tailscale `WhoIs` tags (`tag:agent`). Rules decide which
@@ -379,8 +412,8 @@ work itself.
 
 **Operational rules.** Runs publicly (GitHub-hosted runners must reach it), on
 Fly in an organisation of its own, because whoever holds an organisation's token
-can redeploy every app in it and read its secrets (D29). Does nothing without a
-valid signed identity.
+can redeploy every app in it and read its secrets (D29). Grants nothing without a
+valid signed identity; all it does unasked is delete expired keys it created.
 Very little code, nothing else alongside it. Every grant is logged (to the
 agent store once it exists). The owner keeps personal Fly/GitHub/Cloudflare
 logins for break-glass; agents never get them.
@@ -403,8 +436,9 @@ home services. Same template and conventions; only the last hop differs.
   writes Compose, `docker compose up -d`, waits for `/healthz`, rolls back to
   the previous digest on failure.
 - Secrets for home apps come from `provision`, which joins the tailnet in the
-  same way and hands them to the deploy agent's encrypted store. The broker
-  neither holds nor sends them.
+  same way and hands them to the deploy agent's encrypted store. The broker does
+  not hold them or send them to the agent; it only issues the app's Litestream key
+  to `provision` (D36).
 - Optional: CI on home runners, on a separate runner VM (`tag:ci`): just-in-time
   runners that register with a short-lived credential from the broker, fresh
   container per job, per-repo cache writable only by `main` builds.
@@ -425,7 +459,10 @@ home services. Same template and conventions; only the last hop differs.
     without a limit, replication that has stopped shows only as a growing age.
   - Apps whose bucket is still blank are skipped with a warning. A run that
     checked no app at all fails, because it proves nothing.
-  - It only reads the buckets, with the nightly check key (§15).
+  - It only reads the buckets, with the nightly check key (§15). That key is made
+    by hand for now ([README](../README.md#what-the-owner-sets-up)); later the
+    broker creates one per run. One key covers one namespace, so a run that covers both
+    needs two (D36).
 - Later, for previews: the nightly job runs each app's anonymisation script
   and uploads a scrubbed copy to the preview-seed bucket. Previews never read
   production data.
@@ -456,23 +493,25 @@ in the last row stands in for it.
 | --- | --- | --- | --- |
 | Fly org tokens | one org each, one per namespace | broker only | broker, to issue Fly tokens |
 | Cloudflare token that creates tokens | its only permission is creating tokens; see the risk below | broker only | broker, to issue Cloudflare tokens |
-| Tigris credential for provisioning | not decided ([roadmap](roadmap.md#open-questions)) | not decided | to obtain a per-job Tigris credential |
+| Broker's Tigris key | one per namespace, ordinary (standard) scope, never Admin; owns every backup bucket of its namespace (D36) | broker only, as a Fly secret; made and used by hand from roadmap step 7 until the broker takes it over | broker, to create backup buckets and Tigris keys |
 | Tailscale OAuth client (later) | issue tagged keys | broker only | broker, to issue Tailscale keys |
 | GitHub App key (later) | org/repo admin as needed | broker only | broker, to issue GitHub tokens |
-| Litestream key | one app's bucket | Fly secrets (`LITESTREAM_*`) | Litestream |
+| Litestream key | read/write on one app's bucket, nothing else | Fly secrets (`LITESTREAM_*`) | Litestream |
 | App runtime secrets | per app | Fly secrets | the app |
-| Nightly check key | read the backup buckets of one Tigris organisation | this repo's secrets (`BACKUP_READ_ACCESS_KEY_ID`, `BACKUP_READ_SECRET_ACCESS_KEY`), later perhaps issued by the broker | nightly job |
+| Nightly check key, until the broker issues it | read the backup buckets of one namespace (one Tigris organisation) | this repo's secrets (`BACKUP_READ_ACCESS_KEY_ID`, `BACKUP_READ_SECRET_ACCESS_KEY`) | nightly job |
 | Local restore key | read-only, one bucket | `.env` (never in files) | `make restore-check` |
 | Fly deploy token, until broker v0 | one app, 90 days | the app's repo secret, or the local `fly` login | deploy workflow, `make deploy` |
 
-**Issued per job by the broker** (planned).
+**Issued per job by the broker** (planned). All are short-lived except the
+Litestream key, which the job stores as the app's Fly secrets.
 
 | Credential | Scope | Issued to |
 | --- | --- | --- |
 | Fly deploy token | one app, ~15 minutes | deploy job |
 | Fly org token | every app in one namespace's org, short expiry (not confirmed that Fly allows it) | provision job |
 | Cloudflare token | the app's zone, DNS and Access permissions | provision job |
-| Tigris credential | create the app's bucket and key (how is not decided) | provision job |
+| Litestream key | read/write on the app's backup bucket (D36) | provision job |
+| Nightly check key | read the backup buckets of one namespace, about 1 hour (D36) | nightly job |
 | Tailscale key (later) | single use, tagged | home deploys and their provision job |
 
 **Risks to know about:**
@@ -482,8 +521,13 @@ in the last row stands in for it.
   could redeploy every app in that namespace for those minutes. The owner
   accepted this (December 2026). It is why provision is separate from deploy,
   runs rarely and needs its own permission in the broker's registry.
-- **The Cloudflare token that creates tokens is the broker's most powerful
-  credential** if it belongs to a user. Cloudflare says such a token
+- **The broker can reach both an app's live data and its backups.** For each
+  namespace it will hold a Fly org token, which controls the apps and their volumes,
+  and the Tigris key that owns every backup bucket (D36). Someone who took over the
+  broker could destroy both. Whether a copy of the backups should be kept somewhere
+  the broker cannot reach is [open](roadmap.md#open-questions).
+- **The Cloudflare token that creates tokens is one of the broker's most powerful
+  credentials** if it belongs to a user. Cloudflare says such a token
   ["can create tokens with access to any of a user's resources"](https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/)
   (documented), so "only creating tokens" is no limit in practice. One login
   holds both namespaces' accounts (D19), so it would reach both. Cloudflare also
@@ -501,18 +545,22 @@ deploy never carries a secret value (D35).
 
 - **Secrets the owner supplies** (an API key, say) are set once as Fly secrets:
   by hand now, later through a "set secret" workflow started by hand.
-- **The backup key** is made by `provision` with the `tigris` CLI: it creates the
-  app's bucket, then a key with the Editor role on that bucket only, and sets the
-  key as the app's `LITESTREAM_*` Fly secrets (D11). It does not use
-  `fly storage create`, which sets `AWS_*` names. The key passes through the job
-  once, masked in the log.
+- **The backup key** is made by the broker (D36). When `provision` asks, the broker
+  creates the app's bucket and a Litestream key that can read and write that bucket
+  only, and returns the key. The job sets it as the app's `LITESTREAM_*` Fly secrets
+  (D11). It does not use `fly storage create`, which sets `AWS_*` names. The key
+  passes through the job once, masked in the log.
 - A new Tigris key can also create buckets and keys until its
   [default allowed operations](https://www.tigrisdata.com/docs/iam/manage-access-key.md)
-  are off (documented), so "that bucket only" also needs
-  [`--default-permissions disable`](https://www.tigrisdata.com/docs/cli/access-keys/create.md).
+  are off (documented), so the broker creates Litestream keys without them. That
+  such a key can run Litestream is still to verify (D36). For a key made by hand,
+  the `tigris` CLI has
+  [`--default-permissions disable`](https://www.tigrisdata.com/docs/cli/access-keys/create.md)
+  (documented).
 - **Secrets of home apps** (later) also come from `provision` (§12).
 
-Until `provision.yml` exists, the owner does these steps by hand.
+Until `provision.yml` exists, the owner does these steps by hand, creating the
+bucket and its key with the namespace's broker key (D36).
 
 ## 16. Context: the wider system
 

@@ -31,6 +31,11 @@ them when the trigger happens, not before.
 7. **Move acca and the investment tracker onto the template** (the two
    remaining Litestream apps): one bucket and key each, `LITESTREAM_*`
    secrets, fail-closed restore. This proves the template.
+   The broker doesn't exist yet, so first make the `personal` broker key by hand
+   (an ordinary standard key, never Admin) and use it by hand to create the new
+   buckets and their keys, so that it owns them; the broker gets the same key
+   later (D36). *Before the first bucket:* settle how that key is rotated (open
+   questions below).
 8. **Shared deploy workflow** (`deploy.yml`, reusable, tagged `v1`): validate
    config, generated-files check, vet, test, deploy, verify `/healthz` commit.
    v0 credential: a per-app deploy token as a repo secret, *replaced in step 10*.
@@ -40,13 +45,15 @@ them when the trigger happens, not before.
    *Still to build, with step 10 or 11:* a first, read-only check that the app
    exists, which otherwise fails with "run provision".
 9. **Nightly restore check** for every app. *Built, not tagged. Before its first
-   run it needs the read-only key and its two secrets (see the README).*
+   run it needs the read-only key and its two secrets (see the README). That key
+   is made by hand until the broker issues one per run (D36).*
 10. **Broker v0**: deploy tokens only. `POST /v1/tokens/deploy` swaps a GitHub
     OIDC token (checks in design §11) for a short-lived deploy token for one app.
     It issues credentials and does nothing else (D31). Remove the repo secrets.
 11. **Provisioning**: the shared workflow `provision.yml` (D32, D33) and the
-    broker's `POST /v1/tokens/provision`. It replaces the manual first-deploy
-    set-up. Needs answers to the first two open questions below.
+    broker's `POST /v1/tokens/provision`. The broker makes the app's backup bucket
+    and Litestream key itself (D36). It replaces the manual first-deploy set-up.
+    Waits for an answer on the Fly org token (open questions below).
 12. **Complaints log** (BatterySense, `sso`): first new app on the platform.
     Cloudflare Access with emailed codes; MXroute forwarders for partners.
 
@@ -75,49 +82,77 @@ them when the trigger happens, not before.
 
 For provisioning and the broker. The Tigris, Fly and Cloudflare pages linked here
 were read in December 2026; "documented" means that the page says so, not that it
-was tried.
+was tried. "Tested by the owner" means his Tigris test of 16 December 2026 (D36).
 
-- **How does `provision` get a short-lived Tigris credential?** Tigris keys may
-  not expire on their own.
-  - *First option to check:* Tigris's
-    [temporary credentials](https://www.tigrisdata.com/docs/iam/temporary-credentials.md)
-    (STS). Research W-2 found that they last 15 minutes to 36 hours, cover one
-    bucket of the issuing key's organisation and never exceed the issuing key.
-    The same page also says they "cannot list or create buckets, call the IAM
-    API" (documented), so by themselves they would not create the bucket and key.
-  - *Second option:* the broker creates a key per job and revokes it afterwards.
-    Revoking a credential is not deleting data, but the broker repo's `AGENTS.md`
-    says "the broker never deletes anything": this option needs the owner to
-    reword that rule.
+- **How is the broker's own Tigris key rotated?** The aim is to rotate it with the
+  Fly org tokens. But once the key that created a bucket is deleted, no standard
+  key can manage that bucket, only an Admin (tested by the owner, D36). A plain
+  swap would leave the broker unable to issue nightly keys or rotate Litestream
+  keys for every existing bucket; running apps would keep replicating. To find
+  out, for example: can an Admin, by hand, or the old key hand the buckets to the
+  new key? *Needed before step 7 creates the first bucket.*
 - **Does Fly let the broker issue a short-lived org token from its long-lived
   one?** Not known. Research W-2 found that `flyctl tokens create deploy` refuses
   an org token:
   ["tokens can't be used to create other tokens"](https://community.fly.io/t/fly-tokens-cannot-create-new-tokens/26015)
-  (Fly staff, September 2025).
+  (Fly staff, September 2025). *Needed for step 11.*
+- **What happens to a Litestream key that is lost or replaced?** A key's secret can
+  be read only when the key is made. If a provision run dies after the broker
+  returned the key but before the Fly secret was set, the next run needs a new key,
+  and the lost one, which still works, should be revoked. The broker deletes
+  expired keys (D36); whether it also revokes replaced Litestream keys is open.
+  *To settle with step 11.*
+- **How does the nightly check ask the broker for its key?** The check runs in this
+  repo on a schedule, and the broker's checks (design §11) allow only `deploy.yml`
+  on `push` and `provision.yml` on `push` or `workflow_dispatch`. So it needs its
+  own kind of request: the endpoint's name and its checks are open. *Needed before
+  the broker can issue that key, which no step above includes yet.* Until then the
+  key made by hand does the job (README).
+- **Should a copy of the backups be kept where the broker cannot reach it?** For
+  each namespace the broker will hold both a Fly org token and the key that owns
+  every backup bucket, so someone who took it over could destroy an app's live data
+  and its backups (design §15). *Needed before the broker is given the Tigris key,
+  with step 11.*
 - **What if a bucket name is already taken by a stranger?** Confirmed from
   Tigris's [naming rules](https://www.tigrisdata.com/docs/buckets/bucket-rules.md)
   (documented): bucket names are unique across all of Tigris, so
-  `autoship-<namespace>-<name>` may belong to someone else. Provision must then
-  stop with a clear message and never use that bucket. Open: what such an app's
+  `autoship-<namespace>-<name>` may belong to someone else. The broker must then
+  refuse with a clear message, which provision shows, and never use that bucket;
+  the same goes for a bucket made with another key (D36). Open: what such an app's
   bucket is called instead, and how the bucket-name limits are enforced
   ([design §10](design.md#resource-names)).
 - **How is the Cloudflare token that creates tokens kept in check?** Confirmed
   from [Cloudflare's docs](https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/)
   (documented): one that belongs to a user "can create tokens with access to any
-  of a user's resources", which makes it the broker's most powerful credential
-  (design §15). Not confirmed: whether a token that belongs to one account is
-  limited to that account's permissions, which would keep the namespaces apart.
+  of a user's resources", which makes it one of the broker's most powerful
+  credentials (design §15). Not confirmed: whether a token that belongs to one
+  account is limited to that account's permissions, which would keep the namespaces
+  apart.
 - **Will Fly support GitHub OIDC?** Not today (design §11). If it ever does,
   deploy tokens can come from Fly directly and broker v0 becomes unnecessary.
 
 Others:
 
+- *Answered, December 2026:* how does `provision` get a short-lived Tigris
+  credential? It doesn't need one: the broker creates the bucket and the key with
+  its own long-lived key, and provision gets only the app's Litestream key (D36).
+  The two options considered before:
+  - Tigris's
+    [temporary credentials](https://www.tigrisdata.com/docs/iam/temporary-credentials.md)
+    (STS) last 15 minutes to 36 hours and cover one bucket, but they "cannot list or
+    create buckets, call the IAM API" (documented).
+  - A key made per job and revoked afterwards would leave each bucket owned by a
+    deleted key, so manageable only by an Admin (D36).
+
+  The broker repo's `AGENTS.md` still says "the broker never deletes anything". That
+  has to be reworded there, because the broker deletes expired keys it created (D36).
 - *Answered, December 2026:* do Tigris keys support read-only access across
   several buckets? Yes, within one Tigris organisation, with
   [every bucket named](https://www.tigrisdata.com/docs/iam/manage-access-key.md)
   (research W-2; documented, not tried on an account). One read-only key across
-  `personal` and `batterysense` is not possible, so the backups of the second
-  organisation need an answer of their own.
+  `personal` and `batterysense` is not possible, so each namespace gets its own.
+  D36 settles how: the broker creates one per run and namespace, with a deadline of
+  about an hour. Still to verify: that one policy covering several buckets works.
 - Personal GitHub org: only for symmetry now (runner and plan reasons fell
   away). Create it or not?
 - Which mailbox receives BatterySense enquiries?

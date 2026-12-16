@@ -109,6 +109,9 @@ that grants credentials (CI via GitHub OIDC, agents via Tailscale identity
 later), issuing short-lived narrow credentials, logging every grant, never in
 the data path." Also superseded: the "ensure" step that design §11 described,
 in which the broker created resources itself.
+*Amended 2026-12-16 (D36):* "that is all it does" has one exception: for Tigris
+backup buckets the broker also creates the bucket and its key. That key is narrow
+(one bucket) but not short-lived: the app keeps it as a Fly secret.
 
 **D22. No GitHub environments.** *Why:* they need a paid plan for private
 repos, and branch-only secrets are weaker than the broker's checks anyway
@@ -120,8 +123,11 @@ never `@main`.**
 **D24. Workflows and the broker never delete data automatically.** Preview
 teardown is the only automatic deletion, and only in the previews org.
 *Reworded 2026-12-16 (D31, D33). Superseded wording of the first sentence:* "The
-broker only creates resources; it never deletes data." The broker no longer
-creates resources either.
+broker only creates resources; it never deletes data."
+*Amended 2026-12-16 (D36):* the broker creates no resources except Tigris backup
+buckets and their keys. It deletes expired keys it created, which revokes a
+credential and deletes no data. *Superseded wording:* "The broker no longer
+creates resources either."
 
 **D25. Home deploys (later) push over the tailnet**, to a deploy agent that
 verifies the GitHub OIDC token itself. The broker issues the Tailscale key; the
@@ -153,9 +159,14 @@ broker's own repo, not by an edit to this one.
 
 **D31. The broker only issues credentials.** It verifies the GitHub OIDC token,
 applies its registry's rules, returns short-lived narrow credentials and logs
-every grant. The only provider API calls it makes create credentials: Fly tokens,
-per-job Cloudflare tokens, possibly Tigris keys. It never creates, changes or
-deletes resources. *Decided 2026-12-16.*
+every grant. The only provider API calls it makes create credentials: Fly tokens
+and per-job Cloudflare tokens. It never creates, changes or deletes resources,
+**with one exception (D36):** for Tigris backup buckets only, it creates the
+bucket, the app's key and the key's policy as part of issuing the app's backup
+credential, and deletes expired keys it created. *Decided 2026-12-16.*
+*Amended 2026-12-16 (D36). Superseded wording:* "The only provider API calls it
+makes create credentials: Fly tokens, per-job Cloudflare tokens, possibly Tigris
+keys. It never creates, changes or deletes resources."
 *Why:* one simple model, like GCP Workload Identity in StackRamp: one place hands
 out credentials, stays tiny, and never acts on resources; the shared workflows do
 all the work. A broker is needed at all because neither Fly nor Cloudflare's API
@@ -172,8 +183,8 @@ branch, with a project-wide admin service account.
   (`workflow_dispatch`) from `main`. It gets the broader credentials: a
   short-lived Fly org token; a Cloudflare token limited to the app's zone, with
   DNS and Access permissions, made per job by a token whose only permission is
-  creating tokens; a Tigris credential to create the app's bucket and key; and
-  later Tailscale keys.
+  creating tokens; the app's own Litestream key, for the backup bucket the broker
+  made (D36); and later Tailscale keys.
 - For each kind of request the broker checks `job_workflow_ref` against the right
   workflow file at an approved tag. Its registry says which repos may provision
   as well as deploy. One concurrency group per app.
@@ -184,15 +195,21 @@ branch, with a project-wide admin service account.
 secret values), and the broader credentials exist only during the rarer provision
 runs. The price, which the owner accepted: while it runs, the provision job could
 redeploy every app in its namespace (design §15).
+*Amended 2026-12-16 (D36). Superseded wording in the list of what `provision.yml`
+gets:* "a Tigris credential to create the app's bucket and key".
 
 **D33. Provisioning is an idempotent script with no state file.** *Decided
 2026-12-16.* Every resource name is derived from `autoship.yaml` (the table is in
 [design §10](design.md#resource-names)), and references are resolved by lookup.
 Each step is "get, and create if missing", never "create and ignore the error".
-Only the DNS record's target and the Access policy are compared and updated;
-everything else is created once. It never deletes anything.
+For the backup bucket and its key, "create" means asking the broker, which makes
+both (D36). Only the DNS record's target and the Access policy are compared and
+updated; everything else is created once. It never deletes anything.
 *Why:* with names that can always be worked out again there is no state to store,
 lock or lose, and a run that fails halfway is fixed by running it again.
+*Amended 2026-12-16 (D36):* the sentence about the backup bucket and its key is
+new; before it, provision's own script created them like everything else. What
+happens to a key lost halfway is [open](roadmap.md#open-questions).
 
 **D34. Terraform/OpenTofu only for the foundation of each namespace:** Cloudflare
 zones, mail records and Access policies, Tailscale tags and ACLs, and GitHub org
@@ -207,18 +224,105 @@ so Terraform could not cover an app's resources (checked by the owner, December
 
 **D35. How secrets reach apps.** *Decided 2026-12-16.* App secrets the owner
 supplies are set once as Fly secrets, by hand and later by a manual "set secret"
-workflow, so deploys never carry secret values. `provision` creates the
-app's Tigris bucket and key with the `tigris` CLI, gives the key the Editor role
-on that bucket only, and sets it as `LITESTREAM_*` Fly secrets (D11's names; not
-`fly storage create`, which sets `AWS_*`). These values pass through the job
-once, masked. The full flow is in
-[design §15](design.md#how-secrets-reach-apps).
+workflow, so deploys never carry secret values. The broker creates the app's
+Tigris bucket and Litestream key and returns the key to `provision` (D36); the
+job sets it as `LITESTREAM_*` Fly secrets (D11's names; not `fly storage create`,
+which sets `AWS_*`). The value passes through the job once, masked. The full flow
+is in [design §15](design.md#how-secrets-reach-apps).
 *Superseded by this:* the earlier rule in design §11 and §12 that secrets never
 pass through GitHub, because the broker set them itself.
 *Why:* Fly secrets persist across deploys, so the frequent job needs none of
-them; and since the broker no longer acts on resources (D31), the job that makes
-a key has to be the one that stores it. The owner accepted that the provision job
-sees each app's bucket key once.
+them; and since the broker does not act on Fly apps (D31), the job has to store the
+key. The owner accepted that the provision job sees each app's bucket key once.
+*Amended 2026-12-16 (D36). Superseded wording of the decision:* "`provision`
+creates the app's Tigris bucket and key with the `tigris` CLI, gives the key the
+Editor role on that bucket only, and sets it as `LITESTREAM_*` Fly secrets (D11's
+names; not `fly storage create`, which sets `AWS_*`). These values pass through
+the job once, masked." *Superseded wording of the reason:* "since the broker no
+longer acts on resources (D31), the job that makes a key has to be the one that
+stores it."
+
+**D36. The broker's own Tigris key owns every backup bucket.** (Amends D31 and
+D35.) *Decided 2026-12-16.*
+
+- The broker holds one ordinary (standard-scope) Tigris key per namespace, never
+  an Admin key.
+- During `provision`, the broker uses that key to create the app's backup bucket
+  (`autoship-<namespace>-<name>`) and the app's Litestream key, attaches a policy
+  giving the Litestream key read/write on that bucket only, and returns the
+  Litestream key to the job. The job sets it as `LITESTREAM_*` Fly secrets.
+- Litestream keys are created with no default operations (as `tigris-boto3-ext`
+  does), so they can only do what their bucket policy allows: they can't create
+  buckets or keys.
+- The nightly restore check gets a read-only key across the backup buckets (of one
+  namespace, see below), created per run by the broker with a
+  `DateLessThan aws:CurrentTime` deadline (about 1 hour).
+- A background job in the broker deletes expired keys it created. This revokes
+  credentials; it doesn't delete data (D24 holds).
+- Rotating a Litestream key is done by the broker, which can because it owns the
+  bucket.
+
+*Why:* in Tigris, the key that creates a bucket owns it. A standard key can only
+manage buckets, keys and policies it created itself, and can't grant access to
+buckets it doesn't own. Organisation Admins can manage everything. So if throwaway
+job keys created buckets, later management (nightly read keys, rotation) would
+need an Admin key in the broker, and an Admin key can create other Admin keys and
+read every backup. Making the broker's long-lived standard key the owner avoids
+Admin entirely.
+
+*Tested by the owner on 16 December 2026* (his script `tigris_iam_test.py`, which
+is not in this repo), with an Admin key and with a standard key with no bucket
+roles:
+
+- a key created through the IAM API can create buckets, keys and policies, and
+  child keys inherit that standard scope;
+- a key is refused a policy for a bucket it doesn't own ("Member users are not
+  allowed to create policies for buckets they do not own");
+- a `DateLessThan aws:CurrentTime` policy works before the deadline and is refused
+  after it;
+- after the creating key is deleted, the bucket and the keys and policies already
+  granted keep working, but a standard key can no longer see or manage them: only
+  an Admin can.
+
+*Consequences:*
+
+- An exception to D31: for Tigris backup buckets only, the broker creates the
+  bucket and the key as part of issuing the app's backup credential, because
+  Tigris ties management rights to the creating key. Everything else stays "the
+  broker issues tokens, workflows do the work".
+- The broker must refuse a bucket its key does not own (a stranger's, or one made
+  with another key) with a clear message, which `provision` shows.
+- One nightly key covers one namespace, so a run that covers both needs two. A key
+  works within
+  [one Tigris organisation](https://www.tigrisdata.com/docs/buckets/sharing.md),
+  and its policy must
+  [name every bucket](https://www.tigrisdata.com/docs/iam/manage-access-key.md)
+  (both documented).
+- The broker's Tigris key is as sensitive as its Fly org tokens, and is a Fly
+  secret only. The aim is to rotate it together with them. **How is open:** by the
+  test above, a plain swap (new key, then delete the old one) would leave the
+  broker unable to issue nightly keys or rotate Litestream keys for every existing
+  bucket, though running apps would keep replicating.
+- The broker does not exist until roadmap step 10, and step 7 comes first. So the
+  `personal` broker key is made by hand at step 7 and used by hand to create the
+  new buckets of the existing apps (acca, investment tracker), so that it owns
+  them. The broker gets the same key later. An app that moves once the broker can
+  create buckets gets its bucket through the broker.
+- Until the broker issues the nightly key, the check uses the read-only key made
+  by hand ([README](../README.md#what-the-owner-sets-up)).
+
+*Still to verify:*
+
+- before roadmap step 7 creates the first bucket: how the broker's own key can be
+  rotated without losing control of the buckets it owns, for example whether an
+  Admin, by hand, or the old key can hand them to the new key;
+- when the broker is built: creating a key with no default operations through the
+  API (what `tigris-boto3-ext` sends), and that such a key with a bucket policy can
+  run Litestream but can't create buckets or keys;
+- when the broker is built: that a policy granting read on several buckets at once
+  works for the nightly key.
+
+The questions this leaves open are in the [roadmap](roadmap.md#open-questions).
 
 ## Retired
 

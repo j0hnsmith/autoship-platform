@@ -25,8 +25,9 @@ wanted and have the how happen, inside rules enforced in code.
 
 Two parts come later (see the roadmap): a second shared workflow,
 `provision.yml`, which will create what an app needs, and the broker, in its own
-repo, `autoship-broker`, which only issues the short-lived credentials the
-workflows use.
+repo, `autoship-broker`, which issues the credentials the workflows use. The broker
+creates no resources, with one exception: each app's Tigris backup bucket and its
+key ([D36](docs/decisions.md)).
 
 | Doc | What |
 | --- | --- |
@@ -109,8 +110,10 @@ jobs:
   and the generated `*_templ.go` files committed.
 
 **The first deploy is still manual.** Create the Fly app, its volume, bucket
-and secrets, and run `make deploy` once, before turning the workflow on. Later
-`provision.yml` creates them (roadmap step 11).
+and secrets, and run `make deploy` once, before turning the workflow on. From
+roadmap step 7 on, create the bucket with the namespace's broker key, so that this
+key owns it (D36). Later `provision.yml` does all this, and gets the bucket and its
+key from the broker (roadmap step 11).
 
 What to expect from a deploy:
 
@@ -138,8 +141,8 @@ What to expect from a deploy:
 ## The nightly restore check
 
 > **Not running yet.** It needs the key and the two secrets below. The key
-> set-up comes from Tigris's documentation; none of it has been tried on a real
-> account.
+> set-up comes from Tigris's documentation; these steps have not been tried on a
+> real account.
 
 `.github/workflows/restore-check.yml` runs every night, and by hand from the
 Actions page. For each `active` app in `namespaces.yaml` it restores the latest
@@ -161,6 +164,10 @@ bash tests/restore_check_test.sh       # needs no key
 ```
 
 ### What the owner sets up
+
+This key, made by hand, is the interim. Later the broker creates a read-only key
+for each run, which stops working after about an hour (D36). Until it does, keep to
+these steps.
 
 One read-only key, made in the [Tigris console](https://console.storage.dev)
 while signed in as an admin of the organisation that holds the backup buckets:
