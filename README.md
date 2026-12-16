@@ -22,6 +22,7 @@ wanted and have the how happen, inside rules enforced in code.
 | `schema/` | JSON Schemas for `autoship.yaml` and `namespaces.yaml`. |
 | `namespaces.yaml` | The registry: which app lives where. Names and IDs only, never a secret. |
 | `tests/` | Tests of the deploy rules and of the restore check, with nothing real touched. |
+| `Makefile` | Commands for working on this repo; plain `make` lists them. `make test` runs the Go tests and the deploy rules test. |
 
 Two parts come later (see the roadmap): a second shared workflow,
 `provision.yml`, which will create what an app needs, and the broker, in its own
