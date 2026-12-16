@@ -46,7 +46,8 @@ func maxTXID(files []file) txid {
 }
 
 func (c *Checker) replicaURL(bucket string) string {
-	q := url.Values{"endpoint": {c.Endpoint}, "region": {"auto"}}
+	// Unless told otherwise, Litestream uses path style for any endpoint it is given.
+	q := url.Values{"endpoint": {c.Endpoint}, "region": {"auto"}, "forcePathStyle": {strconv.FormatBool(c.pathStyle)}}
 	return (&url.URL{Scheme: "s3", Host: bucket, Path: "/" + prefix, RawQuery: q.Encode()}).String()
 }
 

@@ -34,8 +34,12 @@ type Checker struct {
 	Litestream      string        // the litestream program
 	Timeout         time.Duration // for one app, from start to end
 
-	now  func() time.Time
-	http *http.Client
+	// pathStyle puts a bucket in the path of its address, not in the hostname.
+	// Litestream and get both follow it, so that they reach the same place. Only
+	// for a bucket with a dot in its name does Litestream keep path style anyway.
+	pathStyle bool
+	now       func() time.Time
+	http      *http.Client
 }
 
 // New returns a Checker, or an error when the endpoint is not safe to use.
@@ -49,6 +53,10 @@ func New(c Checker) (*Checker, error) {
 		return nil, errors.New("the endpoint must use https (plain http only for a test server on 127.0.0.1)")
 	}
 	c.Endpoint = u.Scheme + "://" + u.Host
+	// Tigris has said that it stops supporting path style for buckets made after
+	// 19 February 2025 (https://www.tigrisdata.com/blog/virtual-hosted-urls/). An
+	// IP address, as of a test server, has no room for a bucket's name.
+	c.pathStyle = ip != nil
 	c.now = time.Now
 	c.http = &http.Client{
 		// A signed request is for one address: never repeat it elsewhere.

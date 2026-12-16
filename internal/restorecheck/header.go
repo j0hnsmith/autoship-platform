@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -50,9 +51,18 @@ func (c *Checker) headerTime(ctx context.Context, bucket string, f file) (time.T
 	return time.UnixMilli(int64(ms)).UTC(), nil
 }
 
+// objectURL is the address of an object in a bucket.
+func (c *Checker) objectURL(bucket, key string) string {
+	if c.pathStyle {
+		return c.Endpoint + "/" + bucket + "/" + key
+	}
+	scheme, host, _ := strings.Cut(c.Endpoint, "://")
+	return scheme + "://" + bucket + "." + host + "/" + key
+}
+
 // get reads the start of an object, and says whether a failure may pass.
 func (c *Checker) get(ctx context.Context, bucket, key string) (b []byte, again bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Endpoint+"/"+bucket+"/"+key, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.objectURL(bucket, key), nil)
 	if err != nil {
 		return nil, false, errors.New("the backup's age cannot be read: bad address")
 	}

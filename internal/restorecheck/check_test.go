@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +41,7 @@ type store struct {
 const (
 	testKey    = "made-up-key"
 	testSecret = "made-up-secret"
+	testHost   = "bkt.fly.storage.tigris.dev" // where the bucket "bkt" is
 )
 
 func newStore(t *testing.T) *store {
@@ -52,6 +55,8 @@ func newStore(t *testing.T) *store {
 		s.paths = append(s.paths, r.Method+" "+r.URL.Path)
 		b, ok := s.headers[r.URL.Path]
 		switch {
+		case r.URL.Host != testHost || r.Host != testHost:
+			w.WriteHeader(http.StatusMisdirectedRequest)
 		case !strings.Contains(r.Header.Get("Authorization"), testKey):
 			w.WriteHeader(http.StatusForbidden)
 		case s.status != 0:
@@ -97,7 +102,7 @@ func (s *store) add(level int, lo, hi uint64, at time.Time) string {
 	binary.BigEndian.PutUint64(b[16:], lo)
 	binary.BigEndian.PutUint64(b[24:], hi)
 	binary.BigEndian.PutUint64(b[32:], uint64(at.UnixMilli()))
-	s.headers["/bkt/"+f.key()] = b
+	s.headers["/"+f.key()] = b
 	return fmt.Sprintf(`{"level":%d,"min_txid":"%s","max_txid":"%s"}`, level, f.min, f.max)
 }
 
@@ -249,6 +254,71 @@ func TestEndpoint(t *testing.T) {
 		if _, err := New(Checker{Endpoint: endpoint}); (err == nil) != ok {
 			t.Errorf("%q: got %v, want accepted: %v", endpoint, err, ok)
 		}
+	}
+}
+
+// endpoints are the two kinds of endpoint, and where a bucket "bkt" is in each.
+var endpoints = []struct {
+	endpoint, host, path string
+	pathStyle            string
+}{
+	{TigrisEndpoint, "bkt.fly.storage.tigris.dev", "/", "false"},
+	{"https://s3.example.com:8443/", "bkt.s3.example.com:8443", "/", "false"},
+	{"http://127.0.0.1:20150", "127.0.0.1:20150", "/bkt/", "true"},
+	{"http://[::1]:20150", "[::1]:20150", "/bkt/", "true"},
+}
+
+func TestAgeRequestAddress(t *testing.T) {
+	const key = "db/0000/0000000000000001-0000000000000001.ltx"
+	for _, tt := range endpoints {
+		t.Run(tt.endpoint, func(t *testing.T) {
+			c, err := New(Checker{Endpoint: tt.endpoint, AccessKeyID: testKey, SecretAccessKey: testSecret})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sent *http.Request
+			c.http.Transport = transport(func(r *http.Request) *http.Response {
+				sent = r
+				w := httptest.NewRecorder()
+				w.Write(make([]byte, ltxHeaderSize))
+				return w.Result()
+			})
+			if _, _, err := c.get(context.Background(), "bkt", key); err != nil {
+				t.Fatal(err)
+			}
+			if sent.URL.Host != tt.host || sent.URL.Path != tt.path+key {
+				t.Errorf("sent to host %q, path %q; want %q, %q", sent.URL.Host, sent.URL.Path, tt.host, tt.path+key)
+			}
+			if want, _, _ := strings.Cut(tt.endpoint, "://"); sent.URL.Scheme != want {
+				t.Errorf("sent with %s, want %s", sent.URL.Scheme, want)
+			}
+			// The signature covers the Host header, so it must be the address's.
+			if sent.Host != sent.URL.Host || !strings.Contains(sent.Header.Get("Authorization"), "SignedHeaders=host;") {
+				t.Errorf("signed for host %q, sent to %q", sent.Host, sent.URL.Host)
+			}
+		})
+	}
+}
+
+func TestReplicaURL(t *testing.T) {
+	for _, tt := range endpoints {
+		t.Run(tt.endpoint, func(t *testing.T) {
+			c, err := New(Checker{Endpoint: tt.endpoint})
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(c.replicaURL("bkt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u.Scheme != "s3" || u.Host != "bkt" || u.Path != "/db" {
+				t.Errorf("%s: want s3://bkt/db", u)
+			}
+			want := url.Values{"endpoint": {strings.TrimSuffix(tt.endpoint, "/")}, "region": {"auto"}, "forcePathStyle": {tt.pathStyle}}
+			if got := u.Query(); !reflect.DeepEqual(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
 	}
 }
 
