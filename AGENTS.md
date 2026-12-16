@@ -8,6 +8,8 @@ working around it.
 Build in the order in `docs/roadmap.md`. Items under "Deferred" are deferred
 on purpose: don't build them until their trigger has happened.
 
+`make` lists the commands. Run `make test` before finishing a change.
+
 Hard rules:
 
 - Nothing in this repo may hold a secret. The `namespaces` registry holds
