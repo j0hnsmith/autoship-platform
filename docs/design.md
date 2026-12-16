@@ -286,7 +286,7 @@ not tried):
 
 - **Volume:** [at most 30 lowercase letters, digits and underscores](https://docs.fly.io/api/machines/volumes/create-volume.md)
   (documented). `_data` takes 5, so **an app with a database can have a name of
-  at most 25 characters**. The `autoship.yaml` schema still allows 63.
+  at most 25 characters**, and the validator enforces that.
 - **Bucket:** [3 to 63 characters](https://www.tigrisdata.com/docs/buckets/bucket-rules.md),
   lowercase letters, digits, dots and hyphens (documented). That leaves 45 for
   the app's name in `personal` and 41 in `batterysense`.

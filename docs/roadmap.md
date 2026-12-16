@@ -99,8 +99,7 @@ was tried.
   (documented): bucket names are unique across all of Tigris, so
   `autoship-<namespace>-<name>` may belong to someone else. Provision must then
   stop with a clear message and never use that bucket. Open: what such an app's
-  bucket is called instead, and how the naming limits are enforced: an app with a
-  database can have a name of at most 25 characters
+  bucket is called instead, and how the bucket-name limits are enforced
   ([design §10](design.md#resource-names)).
 - **How is the Cloudflare token that creates tokens kept in check?** Confirmed
   from [Cloudflare's docs](https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/)
