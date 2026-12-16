@@ -23,7 +23,10 @@ wanted and have the how happen, inside rules enforced in code.
 | `namespaces.yaml` | The registry: which app lives where. Names and IDs only, never a secret. |
 | `tests/` | Tests of the deploy rules and of the restore check, with nothing real touched. |
 
-The broker comes later (see the roadmap), in its own repo, `autoship-broker`.
+Two parts come later (see the roadmap): a second shared workflow,
+`provision.yml`, which will create what an app needs, and the broker, in its own
+repo, `autoship-broker`, which only issues the short-lived credentials the
+workflows use.
 
 | Doc | What |
 | --- | --- |
@@ -106,7 +109,8 @@ jobs:
   and the generated `*_templ.go` files committed.
 
 **The first deploy is still manual.** Create the Fly app, its volume, bucket
-and secrets, and run `make deploy` once, before turning the workflow on.
+and secrets, and run `make deploy` once, before turning the workflow on. Later
+`provision.yml` creates them (roadmap step 11).
 
 What to expect from a deploy:
 

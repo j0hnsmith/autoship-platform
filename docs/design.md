@@ -30,8 +30,9 @@ themselves (see §16). This repo is the deploy side.
 - **No Postgres.** SQLite on a volume, replicated by Litestream.
 - **One machine per app.** A volume mounts on one machine; SQLite has one writer.
 - **Namespaces everywhere.** Every resource belongs to exactly one namespace.
-- **Credentials are short-lived and narrow**, issued by one broker, never
-  stored in app repos once the broker exists.
+- **Credentials for jobs and agents are short-lived and narrow**, issued by one
+  broker, never stored in app repos once the broker exists. The broker only
+  issues them; the shared workflows do the work (D31).
 - **Rules are enforced in code, not prompts.**
 - **Shared things are versioned**, so one change can't break every app at once.
 - **Never delete data automatically.**
@@ -58,20 +59,22 @@ everything else, such as the nightly restore check.
 
 - **`autoship-template`**: the repo every app starts from (§6).
 - **`autoship-platform`** (this repo): shared GitHub workflows (CI, deploy,
-  nightly restore check), the config schema, the `namespaces` registry, and
-  later generators.
+  nightly restore check, and later provision), the config schema, the
+  `namespaces` registry, and later generators and the Terraform foundation of
+  each namespace (D34).
 - **`autoship-broker`**: the broker's own repo, with its `registry.yaml` (§11).
 - **Fly organisations**: one per namespace for production; one for the broker
   alone (D29); a separate org for PR previews later, so preview credentials can
   never reach production.
 - **Tigris**: one bucket per app for its Litestream replica, with a key that
-  can reach only that bucket. One read-only key across all backup buckets for
-  the nightly restore check.
+  can reach only that bucket. One read-only key per Tigris organisation, across
+  its backup buckets, for the nightly restore check.
 - **Cloudflare**: DNS for every domain and Cloudflare Access for `sso` apps.
   One login, one account per namespace (each with its own Zero Trust team).
 - **Tailscale**: the private network between home and Fly. Tags per namespace
   and role, ACLs enforce who reaches what.
-- **The broker** (later, §11): the one place that issues credentials.
+- **The broker** (later, §11): the one place that issues credentials. It does
+  nothing else.
 - **Home Docker VM** (later, §12): a second deploy target on Proxmox.
 
 ## 5. App config: `autoship.yaml`
@@ -174,7 +177,8 @@ kept 30 days (overridable per app).
 
 **v0 (now):** `make deploy` from a clean tree: `fly deploy --remote-only
 --ha=false --build-arg GIT_COMMIT=<sha>`, then check `/healthz` returns the
-commit. First deploy is manual (create app, volume, bucket, secrets).
+commit. First deploy is manual (create app, volume, bucket, secrets) until
+`provision.yml` exists (below).
 
 **v1 (shared workflow):** each app's workflow calls
 `autoship-platform/.github/workflows/deploy.yml@v1`. On push to `main` it runs
@@ -189,7 +193,8 @@ never gets a credential. Pull requests run the same checks.
 The **deploy job** runs only if the checks pass. It alone gets the Fly deploy
 token, and it runs none of the app's code on the runner.
 
-3. get a deploy token (from the broker, see §11; until then a repo secret);
+3. get a deploy token (from the broker, see §11; until then a repo secret).
+   Later, also check that the app exists (below);
 4. `fly config validate --strict` on the app's `fly.toml`, because without
    `--strict` flyctl silently drops keys it doesn't know. It is in this job
    because flyctl refuses to run it without a token;
@@ -206,49 +211,171 @@ stronger guarantee for free.
 
 Apps pin a tag, never `@main`; upgrading an app is a one-line change.
 
+### Deploy and provision
+
+Two shared workflows do all the work on resources, each with only the
+credentials its job needs (D32). Today only `deploy.yml` exists, with a repo
+secret. Its app-exists check, `provision.yml` and the broker are planned
+(roadmap steps 10 and 11).
+
+| | `deploy.yml` | `provision.yml` (planned) |
+| --- | --- | --- |
+| Runs | on every push to `main` | when `autoship.yaml` changes on `main`, or by hand (`workflow_dispatch`) from `main` |
+| Does | checks that the app exists, deploys it, proves the commit is live | creates what the app needs and is missing |
+| Asks the broker at | `POST /v1/tokens/deploy` | `POST /v1/tokens/provision` |
+| Gets | a Fly deploy token for its one app, about 15 minutes | a short-lived Fly org token; a Cloudflare token for the app's zone, with DNS and Access permissions; a Tigris credential to create the app's bucket and key; later, Tailscale keys |
+| Secret values | none | the app's new bucket key, once, masked (§15) |
+
+- **Deploy never creates an app.** Its first step will be a read-only check that
+  the app exists. If not, it fails with "run provision". A token cannot be made
+  for an app that doesn't exist, so a refusal at the token step for that reason
+  must give the same message.
+- **One concurrency group per app**, so deploy and provision of one app never
+  run at the same time. By default GitHub
+  [cancels the older waiting run](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+  when a newer one joins the group, unless the group sets `queue: max`; a
+  waiting provision run must not be lost that way.
+- **The provision job runs none of the app's code**, for the same reason as the
+  deploy job.
+
+**How provision works (D33).** It is a script that can be run again at any time,
+and it keeps no state file. It works out every name from `autoship.yaml`
+([resource names](#resource-names)) and looks up everything else.
+
+- Each step is "get, and create if missing", never "create and ignore the
+  error".
+- Only two things are compared and updated: the DNS record's target and the
+  Access policy. Everything else is created once.
+- It never deletes anything. Removing an app from the platform leaves its volume
+  and bucket in place.
+- A run that fails halfway is fixed by running it again.
+
+*Not settled:* the foundation below also covers Access policies. Cloudflare has
+[policies that several applications share](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/),
+which would fit one policy per namespace (§8), but which policies the foundation
+owns and which ones provision updates has not been decided.
+
+**The foundation of a namespace (D34, later)** is the only use of
+Terraform/OpenTofu: Cloudflare zones, mail records and Access policies,
+Tailscale tags and ACLs, and GitHub org settings. It is kept in this repo, run
+by hand by the owner, with its state in a Tigris bucket and no secrets in that
+state. Apps' own resources are never in it.
+
+### Resource names
+
+Every name comes from `autoship.yaml`, so any run can find what an earlier run
+made (D33).
+
+| Resource | Name or how it is found |
+| --- | --- |
+| Fly app | `name` |
+| Fly volume | `<name>_data`, with each `-` in the name turned into `_` |
+| Certificate (Fly) | `domain` |
+| DNS record | `domain`, pointing at `<name>.fly.dev` |
+| Cloudflare zone | looked up by name, from `domain` |
+| Access application | found by `domain` |
+| Tigris bucket | `autoship-<namespace>-<name>` |
+| Litestream key | held as the app's `LITESTREAM_*` Fly secrets |
+
+An app gets only what its config asks for: no volume, bucket or key without
+`sqlite`, no certificate or DNS record without `domain`, and an Access
+application only with `access: sso`.
+
+Limits these names bring (read in the providers' documentation, December 2026;
+not tried):
+
+- **Volume:** [at most 30 lowercase letters, digits and underscores](https://docs.fly.io/api/machines/volumes/create-volume.md)
+  (documented). `_data` takes 5, so **an app with a database can have a name of
+  at most 25 characters**. The `autoship.yaml` schema still allows 63.
+- **Bucket:** [3 to 63 characters](https://www.tigrisdata.com/docs/buckets/bucket-rules.md),
+  lowercase letters, digits, dots and hyphens (documented). That leaves 45 for
+  the app's name in `personal` and 41 in `batterysense`.
+- **Fly app:** [unique across all of Fly](https://docs.fly.io/api/machines/apps/create-app.md)
+  (documented). No length limit was found in Fly's documentation (not
+  confirmed); the schema's 63 is the limit of a DNS label.
+
+Bucket names are
+[unique across all of Tigris](https://www.tigrisdata.com/docs/buckets/bucket-rules.md)
+too (documented: "buckets are global, each requiring a unique name"). So either
+name may already belong to a stranger. Provision must then stop with a clear
+message, and never use that bucket or app.
+
 ## 11. The broker (later)
 
-The single place that grants credentials, for CI, agents and provisioning. It
-issues short-lived, narrow credentials and gets out of the way; it is not in
-the data path. If it is down, new deploys stop but running apps carry on. Its
-code and its own design are in the `autoship-broker` repo.
+The single place that grants credentials, for CI and agents. It **only issues
+credentials** (D31): it verifies who is asking, applies its registry's rules,
+returns short-lived, narrow credentials and logs every grant. The only provider
+API calls it makes are the ones that create credentials: Fly tokens, per-job
+Cloudflare tokens and possibly Tigris keys. It never creates, changes or deletes
+resources; the shared workflows do that (§10). It is not in the data path. If it
+is down, new deploys stop but running apps carry on. Its code and its own design
+are in the `autoship-broker` repo.
+
+Why it is needed (checked by the owner, December 2026):
+
+- **Fly cannot check GitHub's OIDC tokens.** Its OIDC support is outbound only:
+  Fly Machines get tokens for AWS, GCP and Vault. A community request for GitHub
+  OIDC (February 2024) got no staff reply.
+- **Nor can Cloudflare's API.** Its own GitHub Action uses a stored API token. So
+  the broker issues Cloudflare tokens too.
+- **The model is StackRamp's** use of GCP Workload Identity, but stricter:
+  StackRamp trusts any repo of the owner, on any branch, with a project-wide
+  admin service account.
+
+| Endpoint | Returns | Called by |
+| --- | --- | --- |
+| `POST /v1/tokens/deploy` | a Fly deploy token for one app | `deploy.yml` |
+| `POST /v1/tokens/provision` | the provision credentials (§10) | `provision.yml` |
+
+Broker v0 builds only the first (roadmap step 10).
 
 **What may be granted.** The broker's own `registry.yaml`, in the
 `autoship-broker` repo, alone decides it (D30), so every change to what may be
-granted is reviewed there. The broker does not read `namespaces.yaml` (§3).
+granted is reviewed there. It also says which repos may provision as well as
+deploy. The broker does not read `namespaces.yaml` (§3).
 
-**CI identity (GitHub OIDC).** The workflow's deploy job requests an OIDC token
-(`permissions: id-token: write`, on that job only; §10) and presents it. The
-broker checks:
+**CI identity (GitHub OIDC).** The deploy or provision job requests an OIDC token
+(`permissions: id-token: write`, on that job only; §10) and presents it. For
+both kinds of request the broker checks:
 
 - signature against GitHub's keys;
 - `repository_id` and owner are in `registry.yaml` (IDs, so a recreated repo
   with the same name doesn't pass);
-- `ref == refs/heads/main` and `event_name == push` for production;
-- `job_workflow_ref` is this repo's deploy workflow at an approved tag — so an
-  app repo cannot obtain a token by editing its own workflow file;
+- `ref == refs/heads/main` for production;
 - `job_workflow_sha` is an approved commit, because a tag can be moved;
 - `runner_environment` is `github-hosted`, so a job on someone's own machine
   gets nothing.
 
-It then maps repo → app → namespace (from `registry.yaml`) and mints a deploy
-token for that one app with ~15 minute expiry, through the `deploy_token`
-endpoint of Fly's Machines API (`POST /v1/apps/<app>/deploy_token`). *Not yet
-confirmed:* that this endpoint accepts an organisation token, which is what the
-broker would hold. The owner will test it. `pull_request` events can only obtain
-tokens for the previews org.
+And these depend on the kind of request:
 
-**Ensure (provisioning).** Before deploying, the workflow asks the broker to
-ensure the resources in `autoship.yaml` (at the OIDC token's commit) exist:
-Fly app, volume, the app's Tigris bucket and key, certificate, DNS record,
-Access application. It creates what is missing, sets credentials as Fly
-secrets directly through Fly's API (never via GitHub), and only ever
-**creates**: deleting an app never deletes its bucket or volume.
+| Check | Deploy | Provision |
+| --- | --- | --- |
+| `job_workflow_ref` | this repo's `deploy.yml` at an approved tag | this repo's `provision.yml` at an approved tag |
+| `event_name` | `push` | `push` or `workflow_dispatch` |
+| `registry.yaml` | the repo may deploy this app | the repo may also provision |
+
+Because of `job_workflow_ref`, an app repo cannot obtain a token by editing its
+own workflow file, and a deploy job cannot obtain the provision credentials.
+
+**Deploy tokens.** The broker maps repo → app → namespace (from `registry.yaml`)
+and mints a deploy token for that one app with ~15 minute expiry, through the
+`deploy_token` endpoint of Fly's Machines API
+(`POST /v1/apps/<app>/deploy_token`). *Not yet confirmed:* that this endpoint
+accepts an organisation token, which is what the broker would hold. The owner
+will test it. `pull_request` events can only obtain tokens for the previews org.
+
+**Provision tokens (after v0).** The provision job gets the credentials listed in
+§10, for its own app's namespace and zone. Each Cloudflare token is made for one
+job, by a token whose only permission is creating tokens (§15). Two parts are
+open (see the [roadmap](roadmap.md#open-questions)): whether Fly lets the broker
+make a short-lived org token from its long-lived one, and where a short-lived
+Tigris credential comes from.
 
 **Agent identity (later).** Agents call the broker over the tailnet and are
-identified by Tailscale `WhoIs` tags (`tag:agent`). Rules decide what each
-identity may obtain (e.g. create repos in the batterysense org; never deploy
-to production directly).
+identified by Tailscale `WhoIs` tags (`tag:agent`). Rules decide which
+credentials each identity may obtain (e.g. one that can create repos in the
+batterysense org; never one that deploys to production). The agent then does the
+work itself.
 
 **Operational rules.** Runs publicly (GitHub-hosted runners must reach it), on
 Fly in an organisation of its own, because whoever holds an organisation's token
@@ -267,17 +394,20 @@ home services. Same template and conventions; only the last hop differs.
   plus a Tailscale sidecar giving it `<name>.<tailnet>.ts.net`.
 - A small **deploy agent** on that VM, listening only on the tailnet, with a
   narrow interface: deploy image X for app Y; store secret for app Y.
-- Deploy: build and push to GHCR (job token) → broker swaps the OIDC token
-  for a single-use Tailscale key tagged `tag:ci` → job joins the tailnet →
-  POSTs app + image digest + its OIDC token to the deploy agent → the agent
+- The broker's only part is to issue the Tailscale key; the workflow does the
+  rest (D25).
+- Deploy: build and push to GHCR (job token) → the job swaps its OIDC token at
+  the broker for a single-use Tailscale key tagged `tag:ci` → joins the tailnet
+  → POSTs app + image digest + its OIDC token to the deploy agent → the agent
   verifies the OIDC token itself (reachability is not authorisation), pulls,
   writes Compose, `docker compose up -d`, waits for `/healthz`, rolls back to
   the previous digest on failure.
-- Secrets for home apps are pushed by the broker (`tag:broker`) into the
-  deploy agent's encrypted store; they never pass through GitHub.
-- Optional: CI on home runners via just-in-time runners issued by the broker,
-  on a separate runner VM (`tag:ci`), fresh container per job, per-repo cache
-  writable only by `main` builds.
+- Secrets for home apps come from `provision`, which joins the tailnet in the
+  same way and hands them to the deploy agent's encrypted store. The broker
+  neither holds nor sends them.
+- Optional: CI on home runners, on a separate runner VM (`tag:ci`): just-in-time
+  runners that register with a short-lived credential from the broker, fresh
+  container per job, per-repo cache writable only by `main` builds.
 
 ## 13. Backups
 
@@ -319,20 +449,70 @@ home services. Same template and conventions; only the last hop differs.
 
 ## 15. Credentials
 
+**Held long-term.** The broker does not exist yet; until it does, the repo secret
+in the last row stands in for it.
+
 | Credential | Scope | Lives in | Used by |
 | --- | --- | --- | --- |
-| Fly deploy token | one app, short expiry | issued per deploy by the broker (v0: repo secret or local `fly` login) | deploy workflow |
-| Fly org tokens | one per org | broker only | broker |
-| GitHub App key | org/repo admin as needed | broker only | broker |
-| Cloudflare API tokens | one zone each | broker only | broker |
-| Tailscale OAuth client | issue tagged keys | broker only | broker |
+| Fly org tokens | one org each, one per namespace | broker only | broker, to issue Fly tokens |
+| Cloudflare token that creates tokens | its only permission is creating tokens; see the risk below | broker only | broker, to issue Cloudflare tokens |
+| Tigris credential for provisioning | not decided ([roadmap](roadmap.md#open-questions)) | not decided | to obtain a per-job Tigris credential |
+| Tailscale OAuth client (later) | issue tagged keys | broker only | broker, to issue Tailscale keys |
+| GitHub App key (later) | org/repo admin as needed | broker only | broker, to issue GitHub tokens |
 | Litestream key | one app's bucket | Fly secrets (`LITESTREAM_*`) | Litestream |
-| Nightly check key | read all backup buckets | this repo's secrets (`BACKUP_READ_ACCESS_KEY_ID`, `BACKUP_READ_SECRET_ACCESS_KEY`) / broker | nightly job |
-| Local restore key | read-only, one bucket | `.env` (never in files) | `make restore-check` |
 | App runtime secrets | per app | Fly secrets | the app |
+| Nightly check key | read the backup buckets of one Tigris organisation | this repo's secrets (`BACKUP_READ_ACCESS_KEY_ID`, `BACKUP_READ_SECRET_ACCESS_KEY`), later perhaps issued by the broker | nightly job |
+| Local restore key | read-only, one bucket | `.env` (never in files) | `make restore-check` |
+| Fly deploy token, until broker v0 | one app, 90 days | the app's repo secret, or the local `fly` login | deploy workflow, `make deploy` |
+
+**Issued per job by the broker** (planned).
+
+| Credential | Scope | Issued to |
+| --- | --- | --- |
+| Fly deploy token | one app, ~15 minutes | deploy job |
+| Fly org token | every app in one namespace's org, short expiry (not confirmed that Fly allows it) | provision job |
+| Cloudflare token | the app's zone, DNS and Access permissions | provision job |
+| Tigris credential | create the app's bucket and key (how is not decided) | provision job |
+| Tailscale key (later) | single use, tagged | home deploys and their provision job |
+
+**Risks to know about:**
+
+- **The provision job is powerful while it runs.** It holds a Fly org token for a
+  whole namespace, so anything able to run `provision.yml` at an approved tag
+  could redeploy every app in that namespace for those minutes. The owner
+  accepted this (December 2026). It is why provision is separate from deploy,
+  runs rarely and needs its own permission in the broker's registry.
+- **The Cloudflare token that creates tokens is the broker's most powerful
+  credential** if it belongs to a user. Cloudflare says such a token
+  ["can create tokens with access to any of a user's resources"](https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/)
+  (documented), so "only creating tokens" is no limit in practice. One login
+  holds both namespaces' accounts (D19), so it would reach both. Cloudflare also
+  has tokens that
+  [belong to an account](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/);
+  how much one of those can hand on is not confirmed.
 
 Never: personal tokens in CI; keys written into config files; `AWS_*` names
 for Litestream.
+
+### How secrets reach apps
+
+Apps read their secrets from Fly secrets, which persist across deploys. So a
+deploy never carries a secret value (D35).
+
+- **Secrets the owner supplies** (an API key, say) are set once as Fly secrets:
+  by hand now, later through a "set secret" workflow started by hand.
+- **The backup key** is made by `provision` with the `tigris` CLI: it creates the
+  app's bucket, then a key with the Editor role on that bucket only, and sets the
+  key as the app's `LITESTREAM_*` Fly secrets (D11). It does not use
+  `fly storage create`, which sets `AWS_*` names. The key passes through the job
+  once, masked in the log.
+- A new Tigris key can also create buckets and keys until its
+  [default allowed operations](https://www.tigrisdata.com/docs/iam/manage-access-key.md)
+  are off (documented), so "that bucket only" also needs
+  [`--default-permissions disable`](https://www.tigrisdata.com/docs/cli/access-keys/create.md).
+- **Secrets of home apps** (later) also come from `provision` (§12).
+
+Until `provision.yml` exists, the owner does these steps by hand.
 
 ## 16. Context: the wider system
 
@@ -356,6 +536,7 @@ and the broker to obtain credentials; autoship does not depend on them.
 - A few seconds of downtime per deploy (one machine).
 - No horizontal scaling for SQLite apps.
 - Cold starts after idle (sub-second for small Go apps).
-- Fly has no GitHub OIDC support of its own, hence the broker.
+- Neither Fly nor Cloudflare's API accepts GitHub's OIDC tokens, hence the broker
+  (§11).
 - Everything depends on the owner's home setup for agents; production apps on
   Fly keep running without it.
