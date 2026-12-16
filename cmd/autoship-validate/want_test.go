@@ -10,7 +10,9 @@ var wantApp = map[string]string{
 	"valid/fly-unchecked-settings": `notice: fly.toml: [env] DATABASE_PATH: "/app/app.db" is not under /data/, the volume: the database would be lost at the next deploy
 notice: fly.toml: services: is not checked; autoship apps use one [http_service] and one process
 notice: fly.toml: processes: is not checked; autoship apps use one [http_service] and one process`,
-	"valid/no-database": ``,
+	"valid/name-25-with-sqlite":      ``,
+	"valid/name-long-without-sqlite": ``,
+	"valid/no-database":              ``,
 	"valid/scale-override": `notice: fly.toml: [http_service] auto_stop_machines: is "off": machines are never stopped, so this app does not use the default scale to zero
 notice: fly.toml: [http_service] min_machines_running: is 1, so this app does not use the default scale to zero`,
 	"valid/sso":                             ``,
@@ -51,6 +53,7 @@ notice: fly.toml: [http_service] min_machines_running: is 1, so this app does no
 	"invalid/memory-not-integer":            notCompared + `error: autoship.yaml:10: vm.memory: must be a whole number, not text; want memory in MB, a multiple of 256`,
 	"invalid/memory-not-multiple":           notCompared + `error: autoship.yaml:10: vm.memory: 300 is not valid; want memory in MB, a multiple of 256`,
 	"invalid/min-machines-unclear":          `error: fly.toml: [http_service] min_machines_running: "0" is not understood; write a whole number`,
+	"invalid/name-26-with-sqlite":           notCompared + `error: autoship.yaml:1: name: "complaints-archive-shop-uk" is not valid; want at most 25 characters for an app with a database: its Fly volume is named <name>_data, and Fly allows 30 characters for a volume name`,
 	"invalid/name-invalid":                  notCompared + `error: autoship.yaml:1: name: "My_Shop-" is not valid; want a Fly app name: 1 to 63 lowercase letters, digits and dashes, with no dash at the start or end`,
 	"invalid/name-missing":                  notCompared + `error: autoship.yaml:1: name: is missing`,
 	"invalid/namespace-missing":             notCompared + `error: autoship.yaml:1: namespace: is missing`,

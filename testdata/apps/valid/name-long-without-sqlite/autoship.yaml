@@ -1,0 +1,8 @@
+name: complaints-archive-shop-without-database
+namespace: personal
+region: lhr
+domain: ""
+access: public
+target: fly
+vm:
+  memory: 256

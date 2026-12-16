@@ -1,0 +1,8 @@
+name: complaints-archive-shop-uk
+namespace: personal
+domain:
+access: public
+target: fly
+sqlite: {}
+vm:
+  memory: 256

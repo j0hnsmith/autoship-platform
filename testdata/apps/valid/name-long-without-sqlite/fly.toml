@@ -1,0 +1,16 @@
+app = "complaints-archive-shop-without-database"
+primary_region = "lhr"
+
+[env]
+  ACCESS_MODE = "public"
+
+[http_service]
+  internal_port = 7001
+  auto_stop_machines = "stop"
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    path = "/healthz"
+
+[[vm]]
+  memory = "256mb"
