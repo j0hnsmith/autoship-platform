@@ -46,7 +46,11 @@ func TestRegistryRefuses(t *testing.T) {
 		{"zone name", "name: example.com", "name: example",
 			"11: namespaces.personal.cloudflare.zones[0].name: is not valid; want a full lowercase hostname such as example.co.uk"},
 		{"bucket", "shop-backup", "Shop_Backup",
-			"19: namespaces.personal.apps[shop].backup_bucket: is not valid; want a bucket name: 3 to 63 lowercase letters, digits, dots and dashes; or \"\" for an app without a database"},
+			"19: namespaces.personal.apps[shop].backup_bucket: is not valid; want a bucket name: 3 to 63 lowercase letters, digits and dashes, with no dots (use a dash instead); or \"\" for an app without a database"},
+		{"bucket with a dot", "shop-backup", "shop.backup",
+			"19: namespaces.personal.apps[shop].backup_bucket: is not valid; want a bucket name: 3 to 63 lowercase letters, digits and dashes, with no dots (use a dash instead); or \"\" for an app without a database"},
+		{"bucket like a hostname", "shop-backup", "backup.shop.example.com",
+			"19: namespaces.personal.apps[shop].backup_bucket: is not valid; want a bucket name: 3 to 63 lowercase letters, digits and dashes, with no dots (use a dash instead); or \"\" for an app without a database"},
 		{"wildcard domain", "domain: shop.example.com", `domain: "*.example.com"`,
 			"20: namespaces.personal.apps[shop].domain: is not valid; want a full lowercase hostname such as complaints.batterysense.co.uk, or \"\" for an app without its own domain"},
 		{"sso without domain", "domain: shop.example.com", `domain: ""`,
@@ -99,6 +103,24 @@ func TestRegistryRefuses(t *testing.T) {
 				t.Errorf("errors:\n%s\nwant:\n%s", got, want)
 			}
 		})
+	}
+}
+
+func TestRegistryAcceptsBucket(t *testing.T) {
+	full, err := os.ReadFile("../../testdata/registry/full.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const old = "backup_bucket: shop-backup"
+	if !strings.Contains(string(full), old) {
+		t.Fatalf("%q is not in full.yaml", old)
+	}
+	for _, bucket := range []string{"autoship-personal-shop", "a-b", strings.Repeat("a", 63), "TODO", `""`} {
+		r := &Report{}
+		registry("r.yaml", []byte(strings.Replace(string(full), old, "backup_bucket: "+bucket, 1)), r)
+		if len(r.Errors) > 0 {
+			t.Errorf("%s: %v", bucket, r.Errors)
+		}
 	}
 }
 

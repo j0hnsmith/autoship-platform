@@ -129,9 +129,10 @@
           "anyOf": [
             { "$ref": "#/$defs/blank" },
             {
-              "description": "a bucket name: 3 to 63 lowercase letters, digits, dots and dashes; or \"\" for an app without a database",
+              "$comment": "Tigris allows dots, but the pinned Litestream puts a dotted bucket in the path of the address, which Tigris is ending for new buckets: the nightly restore check could not read it.",
+              "description": "a bucket name: 3 to 63 lowercase letters, digits and dashes, with no dots (use a dash instead); or \"\" for an app without a database",
               "type": "string",
-              "pattern": "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+              "pattern": "^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
             }
           ]
         },
