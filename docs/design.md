@@ -209,6 +209,10 @@ Two jobs, because any code in a job that may ask GitHub for an identity token
 (`id-token: write`, which the deploy job needs once the broker exists) can ask
 for one. The app's tests, or a bad dependency, must not be able to.
 
+Getting the deploy token from the broker arrives as tag `v2` of the shared
+workflow (planned), and each app's calling workflow must then grant
+`id-token: write`: a called workflow can only lower the permissions it is given.
+
 GitHub environments (protected `production` with `main`-only secrets) are
 **not used**: in private repos they need GitHub Pro/Team. The broker gives a
 stronger guarantee for free.
@@ -298,7 +302,11 @@ not tried):
   at most 25 characters**, and the validator enforces that.
 - **Bucket:** [3 to 63 characters](https://www.tigrisdata.com/docs/buckets/bucket-rules.md),
   lowercase letters, digits, dots and hyphens (documented). That leaves 45 for
-  the app's name in `personal` and 41 in `batterysense`.
+  the app's name in `personal` and 41 in `batterysense`. The registry is stricter
+  and refuses a dot: the pinned Litestream puts a dotted bucket in the path of the
+  address, which
+  [Tigris is ending](https://www.tigrisdata.com/blog/virtual-hosted-urls/) for new
+  buckets, so the nightly restore check could not read it.
 - **Fly app:** [unique across all of Fly](https://docs.fly.io/api/machines/apps/create-app.md)
   (documented). No length limit was found in Fly's documentation (not
   confirmed); the schema's 63 is the limit of a DNS label.
@@ -508,7 +516,7 @@ in the last row stands in for it.
 | GitHub App key (later) | org/repo admin as needed | broker only | broker, to issue GitHub tokens |
 | Litestream key | read/write on one app's bucket, nothing else | Fly secrets (`LITESTREAM_*`) | Litestream |
 | App runtime secrets | per app | Fly secrets | the app |
-| Nightly check key, until the broker issues it | read the backup buckets of one namespace (one Tigris organisation) | this repo's secrets (`BACKUP_READ_ACCESS_KEY_ID`, `BACKUP_READ_SECRET_ACCESS_KEY`) | nightly job |
+| Nightly check key, until the broker issues it | read the backup buckets of one namespace (one Tigris organisation), each named in its policy; default allowed operations off | this repo's secrets (`BACKUP_READ_ACCESS_KEY_ID`, `BACKUP_READ_SECRET_ACCESS_KEY`) | nightly job |
 | Local restore key | read-only, one bucket | `.env` (never in files) | `make restore-check` |
 | Fly deploy token, until broker v0 | one app, 90 days | the app's repo secret, or the local `fly` login | deploy workflow, `make deploy` |
 

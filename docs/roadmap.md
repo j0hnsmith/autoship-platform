@@ -7,8 +7,8 @@ them when the trigger happens, not before.
 
 - Design (this repo's docs).
 - Audit of existing apps ([audit-2026-12.md](audit-2026-12.md)).
-- `autoship-template` v0: written but not yet compiled (`make setup` and a
-  first build needed on a machine with network).
+- `autoship-template` v1: compiled, tested and tagged `v1` (2026-12-16). Its
+  container image has not been built or run, and no real deploy has been done.
 - Investment tracker backups proven by restore (2026-12-15).
 
 ## Now (manual, owner)
@@ -28,6 +28,7 @@ them when the trigger happens, not before.
 
 6. **Template v1**: `make setup`, first build, fix whatever the uncompiled v0
    got wrong (datastar-go API, Datastar attribute names). Tag `v1`.
+   *Done, 2026-12-16. The template's README lists what is still unproven.*
 7. **Move acca and the investment tracker onto the template** (the two
    remaining Litestream apps): one bucket and key each, `LITESTREAM_*`
    secrets, fail-closed restore. This proves the template.

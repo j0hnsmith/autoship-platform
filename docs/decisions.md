@@ -15,6 +15,8 @@ agents get one simple rule: work in a namespace touches only its resources.
 `autoship-platform`) under `~/projects/autoship/`. Plain names.
 *Why:* different jobs (starting point vs shared, versioned machinery); plain
 names need no explanation to agents.
+*Corrected 2026-12-17:* there are three repos: the broker has its own,
+`autoship-broker`.
 
 **D3. Build only what a real app needs; defer the rest behind a trigger.**
 *Why:* with no pressing pain, the risk is the platform becoming the project.
@@ -125,6 +127,10 @@ backup buckets the broker also creates the bucket and its key. That key is narro
 **D22. No GitHub environments.** *Why:* they need a paid plan for private
 repos, and branch-only secrets are weaker than the broker's checks anyway
 (any branch can edit a workflow file; `job_workflow_ref` can't be faked).
+*Corrected 2026-12-17:* `job_workflow_ref` is enough only when the workflow's
+commit is checked too, because a tag can be moved, and no app code runs in the
+deploy job (design [§10](design.md#10-deploys) and
+[§11](design.md#11-the-broker-later)).
 
 **D23. Deploys via Fly's remote builder; shared workflow called at a tag,
 never `@main`.**
