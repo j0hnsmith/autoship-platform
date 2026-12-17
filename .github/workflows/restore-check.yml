@@ -1,6 +1,7 @@
 # The nightly proof that the apps' backups can be restored (docs/design.md
 # section 13). All the logic is in cmd/autoship-restore-check. It only reads
-# the buckets.
+# the buckets. Before that it wakes each app whose backup it will check, with one
+# request to the app's public health page, and waits 3 minutes once.
 #
 # This log is public: it shows app and bucket names, ages and reasons. Never
 # print more here, and never upload a restored copy as an artifact.
@@ -33,7 +34,9 @@ defaults:
 jobs:
   restore-check:
     runs-on: ubuntu-latest
-    # The command gives each app 15 minutes of its own.
+    # Enough for 11 apps at their longest: 2 minutes for all the wake-up requests
+    # together, the wait of 3, and 15 for each app's backup make 170, which leaves
+    # 10 for the steps before. Raise it before a twelfth app has a backup.
     timeout-minutes: 180
     steps:
       - name: Check out this repo

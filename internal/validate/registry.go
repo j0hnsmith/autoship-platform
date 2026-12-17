@@ -19,6 +19,9 @@ type RegistryApp struct {
 	Name      string
 	Status    string // active or retiring
 
+	// FlyApp is "" while it is still to be filled in.
+	FlyApp string
+
 	// BackupBucket is "" when the app has no database, and also when the bucket
 	// is still to be filled in: ask IsBlank("backup_bucket").
 	BackupBucket string
@@ -72,6 +75,9 @@ func registryApps(d *document) []RegistryApp {
 		for i, v := range apps {
 			m := v.(map[string]any)
 			a := RegistryApp{Namespace: ns, Name: m["name"].(string), Status: m["status"].(string)}
+			if fly := m["fly_app"].(string); fly != blank {
+				a.FlyApp = fly
+			}
 			if bucket := m["backup_bucket"].(string); bucket != blank {
 				a.BackupBucket = bucket
 			}

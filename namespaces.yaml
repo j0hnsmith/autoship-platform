@@ -33,7 +33,11 @@
 #
 # An app may also have backup_max_age, such as 48h: the nightly restore check
 # fails when the app's newest backup is older than that. Without it the check
-# only reports the age. Leave it out for an app that can go days without writes.
+# only reports the age. The check wakes every app first. Recommended: about 2h
+# for every app that writes the template's heartbeat (a row when it starts and
+# every hour), so that an old backup means a broken one. Leave it out for an app
+# without the heartbeat (not yet on the new template): it can go days without
+# writes, and a limit would give false alarms.
 
 namespaces:
   personal:

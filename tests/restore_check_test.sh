@@ -294,13 +294,16 @@ registry() {
     apps: []'
 }
 
+# Every fly_app here is blank, so no app is woken. The wake address and the wait
+# are only for a mistake in this test: it must not reach a real app or wait.
 # check <wanted exit status> <secret key> <app>...: prints to $work/out
 check() {
 	local want=$1 with=$2 got=0
 	shift 2
 	registry "$@" >"$work/namespaces.yaml"
 	BACKUP_READ_ACCESS_KEY_ID=$key BACKUP_READ_SECRET_ACCESS_KEY=$with \
-		"$work/check" -endpoint "$endpoint" -litestream "$litestream" -timeout 60s "$work/namespaces.yaml" \
+		"$work/check" -endpoint "$endpoint" -litestream "$litestream" -timeout 60s \
+		-wake-address http://127.0.0.1:9 -wait 0s "$work/namespaces.yaml" \
 		>"$work/out" 2>&1 || got=$?
 	sed 's/^/    /' "$work/out"
 	[ "$got" -eq "$want" ] || fail "exit status $got, want $want"
@@ -321,6 +324,7 @@ contents >"$work/before"
 
 echo "a good backup passes and its age is reported"
 check 0 "$secret" good:good-backup:1h
+says '^warning: not woken: personal/good: its fly_app is still blank'
 says '^ok: personal/good: bucket good-backup: restored, integrity_check ok; its newest change is [0-9a-z]+ old \([^)]+\); backup_max_age is 1h0m0s$'
 says '^backups checked: 1, of which good: 1, failed: 0; apps skipped for a blank: 0$'
 reported=$(date -d "$(sed -nE 's/^ok: .* old \(([^)]+)\).*/\1/p' "$work/out")" +%s)

@@ -1,8 +1,9 @@
 // Package restorecheck proves that an app's Litestream backup can be restored.
 //
-// It only reads: it runs litestream's ltx and restore commands and sends signed
-// GET requests. What it returns is printed in a public log, so it names
-// buckets, ages and reasons, never anything from inside a database.
+// It only reads the buckets: it runs litestream's ltx and restore commands and
+// sends signed GET requests. Before that, a Waker sends each app one request, so
+// that a stopped app starts. What both return is printed in a public log, so it
+// names buckets, ages and reasons, never anything from inside a database.
 package restorecheck
 
 import (
@@ -34,6 +35,9 @@ type Checker struct {
 	Litestream      string        // the litestream program
 	Timeout         time.Duration // for one app, from start to end
 
+	// Transport sends the requests; nil is the network. Only tests set it.
+	Transport http.RoundTripper
+
 	// pathStyle puts a bucket in the path of its address, not in the hostname.
 	// Litestream and get both follow it, so that they reach the same place. Only
 	// for a bucket with a dot in its name does Litestream keep path style anyway.
@@ -44,25 +48,36 @@ type Checker struct {
 
 // New returns a Checker, or an error when the endpoint is not safe to use.
 func New(c Checker) (*Checker, error) {
-	u, err := url.Parse(c.Endpoint)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return nil, errors.New("the endpoint must be https://<host>")
+	base, isIP, err := baseAddress("endpoint", c.Endpoint)
+	if err != nil {
+		return nil, err
 	}
-	ip := net.ParseIP(u.Hostname())
-	if u.Scheme != "https" && (u.Scheme != "http" || ip == nil || !ip.IsLoopback()) {
-		return nil, errors.New("the endpoint must use https (plain http only for a test server on 127.0.0.1)")
-	}
-	c.Endpoint = u.Scheme + "://" + u.Host
+	c.Endpoint = base
 	// Tigris has said that it stops supporting path style for buckets made after
 	// 19 February 2025 (https://www.tigrisdata.com/blog/virtual-hosted-urls/). An
 	// IP address, as of a test server, has no room for a bucket's name.
-	c.pathStyle = ip != nil
+	c.pathStyle = isIP
 	c.now = time.Now
 	c.http = &http.Client{
+		Transport: c.Transport,
 		// A signed request is for one address: never repeat it elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return &c, nil
+}
+
+// baseAddress checks an address that names go in front of, and says whether its
+// host is an IP address, which has no room for them.
+func baseAddress(what, address string) (base string, isIP bool, err error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", false, fmt.Errorf("the %s must be https://<host>", what)
+	}
+	ip := net.ParseIP(u.Hostname())
+	if u.Scheme != "https" && (u.Scheme != "http" || ip == nil || !ip.IsLoopback()) {
+		return "", false, fmt.Errorf("the %s must use https (plain http only for a test server on 127.0.0.1)", what)
+	}
+	return u.Scheme + "://" + u.Host, ip != nil, nil
 }
 
 // Check restores the newest backup in a bucket into a temporary folder, has

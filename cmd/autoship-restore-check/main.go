@@ -10,9 +10,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -33,6 +35,11 @@ it, and report the backup's age. Fails when any of that fails, when a backup is
 older than the app's backup_max_age, and when no app was checked at all. It only
 reads the buckets.
 
+First it wakes those apps: it requests https://<fly_app>.fly.dev/healthz once
+for each, all at the same time, and then waits once (-wait), so that an app that
+writes when it starts has a fresh backup. An app that does not answer, or whose
+fly_app is still blank, gets a warning, and its backup is checked all the same.
+
 The read-only key comes from the environment variables
 ` + keyIDVar + ` and ` + secretVar + `.
 
@@ -47,12 +54,26 @@ const (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr, outside{sleep: sleep})
 	stop()
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+// outside is what the tests replace: the network and the clock.
+type outside struct {
+	transport http.RoundTripper // nil is the network
+	sleep     func(context.Context, time.Duration)
+}
+
+// sleep waits, but no longer than until the run is cancelled.
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, world outside) int {
 	flags := flag.NewFlagSet("autoship-restore-check", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
@@ -61,11 +82,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	endpoint := flags.String("endpoint", restorecheck.TigrisEndpoint, "the S3 endpoint; only the tests use another one")
 	litestream := flags.String("litestream", "litestream", "the litestream program")
-	timeout := flags.Duration("timeout", 15*time.Minute, "time limit for one app")
+	timeout := flags.Duration("timeout", 15*time.Minute, "time limit for checking one app's backup")
+	wait := flags.Duration("wait", 3*time.Minute, "how long to wait between waking the apps and reading their backups")
+	wakeAddress := flags.String("wake-address", restorecheck.FlyAddress, "where the apps are, each at its name in front of this host; only the tests use another one")
 	if flags.Parse(args) != nil {
 		return exitUsage
 	}
-	if flags.NArg() > 1 || *timeout <= 0 {
+	if flags.NArg() > 1 || *timeout <= 0 || *wait < 0 {
 		flags.Usage()
 		return exitUsage
 	}
@@ -80,7 +103,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		SecretAccessKey: getenv(secretVar),
 		Litestream:      *litestream,
 		Timeout:         *timeout,
+		Transport:       world.transport,
 	})
+	if err != nil {
+		fmt.Fprintln(stderr, "error: "+err.Error())
+		return exitUsage
+	}
+	waker, err := restorecheck.NewWaker(*wakeAddress, world.transport)
 	if err != nil {
 		fmt.Fprintln(stderr, "error: "+err.Error())
 		return exitUsage
@@ -100,20 +129,30 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		noKey = fmt.Errorf("the read-only key is missing: set both %s and %s", keyIDVar, secretVar)
 	}
 	var good, failed, skipped int
+	var toCheck []validate.RegistryApp
 	for _, app := range apps {
-		name := app.Namespace + "/" + app.Name
+		name := fullName(app)
 		switch {
 		case app.Status != "active":
 			fmt.Fprintf(stdout, "not checked: %s: its status is %s\n", name, app.Status)
-			continue
 		case app.IsBlank("backup_bucket"):
 			skipped++
 			out.warning(fmt.Sprintf("skipped: %s: its backup is NOT checked, because its backup_bucket is still blank (TODO) in the registry", name))
-			continue
 		case app.BackupBucket == "":
 			fmt.Fprintf(stdout, "not checked: %s: it has no database\n", name)
-			continue
+		default:
+			toCheck = append(toCheck, app)
 		}
+	}
+
+	// Without the key no backup is read, so there is no reason to wake an app.
+	if noKey == nil && wake(ctx, waker, toCheck, out) > 0 && *wait > 0 {
+		fmt.Fprintf(stdout, "waiting %s for the apps to write and copy their backups\n", *wait)
+		world.sleep(ctx, *wait)
+	}
+
+	for _, app := range toCheck {
+		name := fullName(app)
 		var newest time.Time
 		var result string
 		err := noKey
@@ -143,6 +182,39 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	return exitOK
 }
+
+// wake requests every app once, says which did not answer, and returns how many
+// were requested. Only a backup's own age decides whether the run fails.
+func wake(ctx context.Context, waker *restorecheck.Waker, apps []validate.RegistryApp, out output) (requested int) {
+	statuses := make([]int, len(apps))
+	var wg sync.WaitGroup
+	for i, app := range apps {
+		if app.FlyApp == "" {
+			continue
+		}
+		requested++
+		wg.Go(func() { statuses[i] = waker.Wake(ctx, app.FlyApp) })
+	}
+	wg.Wait()
+
+	const still = "its backup is still checked, but may hold nothing fresh"
+	for i, app := range apps {
+		name := fullName(app)
+		switch {
+		case app.FlyApp == "":
+			out.warning(fmt.Sprintf("not woken: %s: its fly_app is still blank (TODO) in the registry; %s", name, still))
+		case statuses[i] == 0:
+			out.warning(fmt.Sprintf("maybe not awake: %s: it did not answer; %s", name, still))
+		case statuses[i] != http.StatusOK:
+			out.warning(fmt.Sprintf("maybe not awake: %s: it answered with status %d, not 200; %s", name, statuses[i], still))
+		default:
+			fmt.Fprintf(out.w, "awake: %s: it answered\n", name)
+		}
+	}
+	return requested
+}
+
+func fullName(app validate.RegistryApp) string { return app.Namespace + "/" + app.Name }
 
 // verdict judges a backup that was restored and checked by the time of its
 // newest change. No limit (0) means that the age is only reported.

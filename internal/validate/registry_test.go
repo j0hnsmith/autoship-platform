@@ -130,19 +130,19 @@ func TestRegistryApps(t *testing.T) {
 	r := &Report{}
 	got := registry("r.yaml", []byte(strings.Replace(string(full), "fly_app: shop\n", "fly_app: shop\n        backup_max_age: 36h30m\n", 1)), r)
 	want := []RegistryApp{
-		{Namespace: "personal", Name: "shop", Status: "active", BackupBucket: "shop-backup", BackupMaxAge: 36*time.Hour + 30*time.Minute},
-		{Namespace: "personal", Name: "old-site", Status: "retiring"},
+		{Namespace: "personal", Name: "shop", Status: "active", FlyApp: "shop", BackupBucket: "shop-backup", BackupMaxAge: 36*time.Hour + 30*time.Minute},
+		{Namespace: "personal", Name: "old-site", Status: "retiring", FlyApp: "old-site-1"},
 	}
 	if !reflect.DeepEqual(got, want) || len(r.Errors) > 0 || len(r.Blanks) > 0 {
 		t.Errorf("got %+v, report %+v; want %+v", got, r, want)
 	}
 
 	r = &Report{}
-	blanks := strings.NewReplacer("backup_bucket: shop-backup", "backup_bucket: TODO", "id: 2001", "id: TODO").Replace(string(full))
+	blanks := strings.NewReplacer("backup_bucket: shop-backup", "backup_bucket: TODO", "fly_app: shop\n", "fly_app: TODO\n", "id: 2001", "id: TODO").Replace(string(full))
 	got = registry("r.yaml", []byte(blanks), r)
 	want = []RegistryApp{
-		{Namespace: "personal", Name: "shop", Status: "active", Blanks: []string{"backup_bucket", "github_repo.id"}},
-		{Namespace: "personal", Name: "old-site", Status: "retiring"},
+		{Namespace: "personal", Name: "shop", Status: "active", Blanks: []string{"backup_bucket", "fly_app", "github_repo.id"}},
+		{Namespace: "personal", Name: "old-site", Status: "retiring", FlyApp: "old-site-1"},
 	}
 	if !reflect.DeepEqual(got, want) || len(r.Errors) > 0 {
 		t.Errorf("got %+v, report %+v; want %+v", got, r, want)

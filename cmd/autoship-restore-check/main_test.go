@@ -32,8 +32,10 @@ func registryFile(t *testing.T, apps ...string) string {
 	return file
 }
 
-func app(name, bucket, status string) string {
-	return "{name: " + name + ", github_repo: {name: TODO, id: TODO}, fly_app: TODO, backup_bucket: " + bucket +
+func app(name, bucket, status string) string { return flyApp(name, "TODO", bucket, status) }
+
+func flyApp(name, fly, bucket, status string) string {
+	return "{name: " + name + ", github_repo: {name: TODO, id: TODO}, fly_app: " + fly + ", backup_bucket: " + bucket +
 		", domain: TODO, access: TODO, status: " + status + "}"
 }
 
@@ -43,7 +45,7 @@ func runWith(t *testing.T, env map[string]string, args ...string) (int, string) 
 	var out bytes.Buffer
 	// No test here may start a real litestream.
 	args = append([]string{"-litestream", filepath.Join(t.TempDir(), "none")}, args...)
-	code := run(context.Background(), args, func(k string) string { return env[k] }, &out, &out)
+	code := run(context.Background(), args, func(k string) string { return env[k] }, &out, &out, untouched(t))
 	return code, out.String()
 }
 
@@ -99,7 +101,7 @@ func TestOneFailureDoesNotHideTheNext(t *testing.T) {
 
 func TestGitHubAnnotations(t *testing.T) {
 	_, out := runWith(t, map[string]string{"GITHUB_ACTIONS": "true"}, registryFile(t, app("one", "bucket-one", "active"), app("blank", "TODO", "active")))
-	wantIn(t, out, "\n::warning::skipped: personal/blank", "::error::FAILED: personal/one")
+	wantIn(t, "\n"+out, "\n::warning::skipped: personal/blank", "\n::error::FAILED: personal/one")
 }
 
 func TestBadRegistryAndUsage(t *testing.T) {
@@ -109,7 +111,9 @@ func TestBadRegistryAndUsage(t *testing.T) {
 	if code, _ := runWith(t, key, "no-such-file"); code != exitFailed {
 		t.Errorf("no registry: exit status %d", code)
 	}
-	for _, args := range [][]string{{"a", "b"}, {"-nonsense"}, {"-timeout", "0s"}, {"-endpoint", "http://example.com"}} {
+	for _, args := range [][]string{{"a", "b"}, {"-nonsense"}, {"-timeout", "0s"}, {"-endpoint", "http://example.com"},
+		{"-wait", "-1s"}, {"-wait", "3"}, {"-wake-address", "http://example.com"}, {"-wake-address", "http://localhost:8080"},
+		{"-wake-address", "https://a:b@example.com"}, {"-wake-address", "https://example.com/x"}, {"-wake-address", "fly.dev"}, {"-wake-address", ""}} {
 		if code, _ := runWith(t, key, args...); code != exitUsage {
 			t.Errorf("%v: exit status %d, want %d", args, code, exitUsage)
 		}
