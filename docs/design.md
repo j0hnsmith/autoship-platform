@@ -451,12 +451,22 @@ home services. Same template and conventions; only the last hop differs.
   with a backup bucket, restore the latest replica, run `PRAGMA
   integrity_check`, and report the backup's age: the time of its newest
   replicated change. This is what proves backups work.
+  - First it wakes those apps: one request to each
+    `https://<fly_app>.fly.dev/healthz`, all at once (Fly starts a stopped app on
+    a request), then one wait of 3 minutes (flag `-wait`; `-wake-address` is for
+    tests). The requests carry no credentials and follow no redirects. An app
+    that does not answer with status 200, or has a blank `fly_app`, gets a
+    warning by name and its backup is still checked.
   - It fails when a restore fails, when the integrity check is not ok, or when
     the backup is older than the app's own limit, the optional
-    `backup_max_age` in `namespaces.yaml`. Without a limit the age is only
-    reported: apps scale to zero and some go days without a write, so one
-    fixed limit would give false alarms. That also means that, for an app
-    without a limit, replication that has stopped shows only as a growing age.
+    `backup_max_age` in `namespaces.yaml`. About `2h` is recommended for every
+    app that writes the template's heartbeat (a row when it starts and every
+    hour): woken, it has something fresh to replicate, so an old backup is a
+    broken one. A backup that broke within those two hours shows up the next
+    night.
+  - Leave the limit out for an app without the heartbeat: it can go days without
+    a write, so a limit would give false alarms. Without a limit the age is only
+    reported, and replication that has stopped shows only as a growing age.
   - Apps whose bucket is still blank are skipped with a warning. A run that
     checked no app at all fails, because it proves nothing.
   - It only reads the buckets, with the nightly check key (§15). That key is made

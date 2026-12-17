@@ -72,6 +72,15 @@ audit data (HIES complaints).
 **D14. A nightly restore-and-integrity check for every app** is the proof that
 backups work.
 
+**D37. Apps with a database write a heartbeat, and the nightly check wakes them
+first.** The template's heartbeat is one row, written when the app starts and
+every hour while it runs. The nightly check requests each app's `/healthz`, waits
+3 minutes, then reads the backups; the recommended `backup_max_age` is about `2h`.
+*Why:* a backup that has stopped looks exactly like an app nobody uses, so it
+passed every night. With a fresh write expected just before the check, an old
+backup is a broken one and the run fails by itself. The cost is one wake per app
+per night.
+
 ## Access
 
 **D15. Three access modes: `public`, `sso` (default for private), `tailnet`

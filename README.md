@@ -143,18 +143,31 @@ What to expect from a deploy:
 
 > **Not running yet.** It needs the key and the two secrets below. The key
 > set-up comes from Tigris's documentation; these steps have not been tried on a
-> real account.
+> real account, and waking a real app has not been tried either.
 
 `.github/workflows/restore-check.yml` runs every night, and by hand from the
 Actions page. For each `active` app in `namespaces.yaml` it restores the latest
 backup, runs SQLite's integrity check and reports the backup's age. It only
-reads: it never writes to or deletes from a bucket.
+reads the buckets: it never writes to or deletes from one.
+
+Before reading any backup it wakes the apps it is going to check: one request to
+each `https://<fly_app>.fly.dev/healthz`, all at once with up to 2 minutes to
+answer, then one wait of 3 minutes. That gives an app that writes the template's
+heartbeat (a row when it starts and every hour) a fresh change to back up.
 
 - It **fails** if a restore fails, if the integrity check fails, or if the
   backup is older than the app's `backup_max_age` in `namespaces.yaml` (a
   duration such as `48h`).
-- Without `backup_max_age` the age is only reported, because an app that nobody
-  uses writes nothing for days.
+- Set `backup_max_age` to about `2h` for every app that writes the heartbeat:
+  an old backup then means a broken one. Leave it out for an app without the
+  heartbeat (not yet on the new template). Such an app can go days without
+  writing, so a limit would give false alarms; its age is only reported, and a
+  backup that has stopped still passes.
+- With a `2h` limit, a backup that broke within the last two hours passes, and
+  fails the next night.
+- An app that does not answer with status 200, or whose `fly_app` is still blank,
+  gets a warning by name, and its backup is checked all the same. The warning
+  alone does not fail the run: this is not an uptime monitor.
 - An app with blanks in the registry is skipped with a warning.
 - A run that checked no app at all fails, because it proves nothing. Until the
   registry is filled in, that is every run.
@@ -163,6 +176,9 @@ reads: it never writes to or deletes from a bucket.
 go run ./cmd/autoship-restore-check    # needs the two variables below
 bash tests/restore_check_test.sh       # needs no key
 ```
+
+`-wait` sets how long it waits after waking the apps. `-wake-address` points the
+requests somewhere else, for tests.
 
 ### What the owner sets up
 
